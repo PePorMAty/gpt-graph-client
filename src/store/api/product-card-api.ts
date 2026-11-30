@@ -56,7 +56,7 @@ export const fetchProductCard = createAsyncThunk<
         ...(selectedFields ? { selectedFields } : {}),
         ...(useWebSearch ? { useWebSearch: true } : {}),
       },
-      { headers: { "Content-Type": "application/json" } },
+      { signal: thunkApi.signal, headers: { "Content-Type": "application/json" } },
     );
 
     if (!res.data?.success || !res.data?.productCard) {

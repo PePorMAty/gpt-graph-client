@@ -180,7 +180,7 @@ describe("история разговора для модели", () => {
       ...Array.from({ length: 14 }, (_, i): ChatMessage => ({ id: `${i}`, role: i % 2 ? "assistant" : "user", content: `реплика ${i}` })),
       { id: "e", role: "assistant", content: "Не получилось: сеть", error: true },
     ];
-    const h = historyFor(msgs);
+    const h = historyFor(msgs, "info");
     expect(h).toHaveLength(12);
     expect(h[0]).toEqual({ role: "user", content: "реплика 2" });
     expect(h.some((m) => m.content.startsWith("Не получилось"))).toBe(false);
@@ -202,7 +202,7 @@ describe("история разговора для модели", () => {
         closed: [2],
       },
       { id: "b", role: "assistant", content: "Фенол получают из кумола." },
-    ]);
+    ], "auto");
     expect(h[1].content).toBe(
       "Ищу альтернативы.\n\n(действия этого ответа: alternatives «Тримеры пропилена» — не вышло: остановлено; bookmark «Тримеры пропилена» — ждёт кнопки; layout — закрыто)",
     );

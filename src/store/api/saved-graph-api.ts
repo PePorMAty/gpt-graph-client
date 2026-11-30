@@ -39,9 +39,10 @@ export async function fetchSavedGraphs(): Promise<SavedGraphMeta[]> {
   return data.data;
 }
 
-export async function loadSavedGraph(id: string): Promise<SavedGraphFile> {
+export async function loadSavedGraph(id: string, signal?: AbortSignal): Promise<SavedGraphFile> {
   const { data } = await axios.get(
-    `${import.meta.env.VITE_API_URL}/graph-files/${id}`
+    `${import.meta.env.VITE_API_URL}/graph-files/${id}`,
+    { signal },
   );
   return data;
 }

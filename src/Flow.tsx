@@ -352,8 +352,8 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
   const layoutBackupRef = useRef<{ nodes: CustomNode[]; edges: Edge[]; laid: string } | null>(null);
   /** Места продуктов, только что добавленных из чата (см. chatEditRef.add). */
   const chatPlacedRef = useRef<{ x: number; y: number }[]>([]);
-  const handleRelayout = useCallback(async () => {
-    if (!data.nodes.length) return;
+  const handleRelayout = useCallback(async (signal?: AbortSignal) => {
+    if (signal?.aborted || !data.nodes.length) return false;
     setIsApplyingLayout(true);
     try {
       const before = { nodes: data.nodes, edges: data.edges };
@@ -363,6 +363,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
       const same = collapseDuplicateTransformations(data.nodes, data.edges);
       const { layoutForMergeTab } = await import("./hooks/useMergeGraph");
       const laid = await layoutForMergeTab(same.nodes, same.edges);
+      if (signal?.aborted) return false;
       dispatch(setGraphData({ nodes: laid.nodes, edges: laid.edges }));
       // «Верни как было» (чат, 20.11): граф до раскладки и подпись того, что
       // она дала, — отличить «после раскладки ничего не меняли».
@@ -387,8 +388,10 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         );
       }
       requestAnimationFrame(() => fitView({ padding: 0.2, duration: 500 }));
+      return true;
     } catch (e) {
       console.error("[relayout] не удалось пересчитать раскладку:", e);
+      return false;
     } finally {
       setIsApplyingLayout(false);
     }
@@ -934,11 +937,12 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
     merge: (fromId: string, intoId: string) => boolean;
     add: (label: string, nearId?: string, newId?: string) => string | null;
     remove: (ids: string[]) => boolean;
-    layout: () => boolean;
+    layout: (signal: AbortSignal) => Promise<boolean>;
     unlayout: () => "all" | "positions" | null;
   } | null>(null);
   // Окно кодов, открытое автопилотом чата: скрыто, подбор запускает само,
   // итог — в чат (codesDoneRef).
+  const codesSignal = useRef<AbortSignal | undefined>(undefined);
   const [codesHidden, setCodesHidden] = useState(false);
   const codesDoneRef = useRef<((summary: string) => void) | null>(null);
 
@@ -1511,7 +1515,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
       setTimeout(() => setHighlightedId(null), 3000);
     };
     const onCodes = (e: Event) => {
-      const d = (e as CustomEvent<{ ids?: string[]; hidden?: boolean; onDone?: (s: string) => void; started?: boolean }>)
+      const d = (e as CustomEvent<{ ids?: string[]; hidden?: boolean; signal?: AbortSignal; onDone?: (s: string) => void; started?: boolean }>)
         .detail;
       const ids = (d?.ids ?? []).filter((id) =>
         nodesRef.current.some((n) => n.id === id && n.type === "product" && n.data?.chainVariant !== "alt"),
@@ -1519,6 +1523,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
       if (!ids.length) return;
       saveChangesRef.current();
       setContextMenu(null);
+      codesSignal.current = d?.signal;
       setCodesHidden(!!d?.hidden);
       codesDoneRef.current = d?.onDone ?? null;
       if (d) d.started = true;
@@ -1552,8 +1557,8 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
       if (d?.ids?.length) d.ok = chatEditRef.current?.remove(d.ids) ?? false;
     };
     const onLayout = (e: Event) => {
-      const d = (e as CustomEvent<{ ok?: boolean }>).detail;
-      if (d) d.ok = chatEditRef.current?.layout() ?? false;
+      const d = (e as CustomEvent<{ signal: AbortSignal; result?: Promise<boolean> }>).detail;
+      if (d) d.result = chatEditRef.current?.layout(d.signal);
     };
     const onUnlayout = (e: Event) => {
       const d = (e as CustomEvent<{ result?: "all" | "positions" | null }>).detail;
@@ -2415,8 +2420,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
       setTimeout(() => window.dispatchEvent(new CustomEvent(CHAT_SHOW_NODES, { detail: { ids: [id] } })), 300);
       return id;
     },
-    // Удаление — как подтверждённое на полотне (handleConfirmDelete):
-    // карточка чата и есть подтверждение, в автопилоте — просьба человека.
+    // Чат вызывает удаление после подтверждения действия.
     remove: (ids) => {
       const present = ids.filter((id) => nodesRef.current.some((n) => n.id === id));
       if (readOnly || !present.length) return false;
@@ -2432,10 +2436,9 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
       showToast("success", present.length === 1 ? "Узел удалён" : `Удалено узлов: ${present.length}`);
       return true;
     },
-    layout: () => {
+    layout: async (signal) => {
       if (readOnly || focusOn || !nodesRef.current.length) return false;
-      void handleRelayout();
-      return true;
+      return handleRelayout(signal);
     },
     // Прежняя раскладка: граф не меняли — целиком, как был; меняли — только
     // места прежних узлов, новое остаётся где стоит. Отмена одна.
@@ -2797,12 +2800,12 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
   );
 
   const handleAcceptStep = useCallback(
-    (direction: BuildDirection, nodeId: string | null) =>
+    (direction: BuildDirection, nodeId: string | null, signal?: AbortSignal) =>
       (
         selectedContinueProductNodeId?: string,
         filteredStep?: import("./store/types").StepChainApiStep,
       ) => {
-        if (!nodeId) return;
+        if (!nodeId || signal?.aborted) return;
         const sKey = stepSessionKey(nodeId, direction);
         // Якорь шага мог исчезнуть с полотна (удалён, или граф сменился —
         // после объединения у узлов новые id). Шаг тогда класть некуда;
@@ -2855,7 +2858,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
   );
 
   const handleFetchStepSourcesV2 = useCallback(
-    (direction: BuildDirection, nodeId: string | null, node: Node | undefined) =>
+    (direction: BuildDirection, nodeId: string | null, node: Node | undefined, signal?: AbortSignal) =>
       (opts?: {
         customSystemPrompt?: string;
         maxItems?: number;
@@ -2863,7 +2866,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         provider?: string;
         model?: string;
       }) => {
-      if (!nodeId) return;
+      if (!nodeId || signal?.aborted) return;
       ensureStepSession(direction, nodeId);
       const sKey = stepSessionKey(nodeId, direction);
       const productName = String(node?.data?.label || "").trim();
@@ -2892,7 +2895,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
             : {}),
           ...(opts?.provider ? { provider: opts.provider } : {}),
           ...(opts?.model ? { model: opts.model } : {}),
-        }),
+        }, { signal }),
       );
 
       // Держим ссылку на запрос, чтобы его можно было прервать кнопкой.
@@ -2913,7 +2916,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
   );
 
   const handleAggregateStepSources = useCallback(
-    (direction: BuildDirection, nodeId: string | null, node: Node | undefined) =>
+    (direction: BuildDirection, nodeId: string | null, node: Node | undefined, signal?: AbortSignal) =>
       (
         customSystemPrompt?: string,
         customUserPrompt?: string,
@@ -2921,7 +2924,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         provider?: string,
         model?: string,
       ) => {
-      if (!nodeId) return;
+      if (!nodeId || signal?.aborted) return;
       const sKey = stepSessionKey(nodeId, direction);
       const productName = String(node?.data?.label || "").trim();
       if (!productName) return;
@@ -2964,7 +2967,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
           ...(customUserPrompt ? { customUserPrompt } : {}),
           ...(provider ? { provider } : {}),
           ...(model ? { model } : {}),
-        }),
+        }, { signal }),
       );
     },
     [
@@ -3057,14 +3060,14 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
   );
 
   const handleBuildStep = useCallback(
-    (direction: BuildDirection, nodeId: string | null, node: Node | undefined) =>
+    (direction: BuildDirection, nodeId: string | null, node: Node | undefined, signal?: AbortSignal) =>
     (
       customText?: string,
       customSystemPrompt?: string,
       provider?: string,
       model?: string,
     ) => {
-      if (!nodeId) return;
+      if (!nodeId || signal?.aborted) return;
       ensureStepSession(direction, nodeId);
       const sKey = stepSessionKey(nodeId, direction);
       const productName = String(node?.data?.label || "").trim();
@@ -3097,7 +3100,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
           ...(customSystemPrompt ? { customSystemPrompt } : {}),
           ...(provider ? { provider } : {}),
           ...(model ? { model } : {}),
-        }),
+        }, { signal }),
       );
     },
     [
@@ -3183,7 +3186,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
 
   // ─── Build DirectionTabProps for each direction ───
   const buildDirectionTab = useCallback(
-    (direction: BuildDirection, nodeId: string | null, node: Node | undefined): DirectionTabProps => {
+    (direction: BuildDirection, nodeId: string | null, node: Node | undefined, signal?: AbortSignal): DirectionTabProps => {
       if (!nodeId || !node) {
         return {
           direction,
@@ -3341,9 +3344,11 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         stepChainInsufficientProducts:
           stepSession?.insufficientProducts ?? [],
 
-        onAcceptStep: handleAcceptStep(direction, nodeId),
+        onAcceptStep: handleAcceptStep(direction, nodeId, signal),
         onRejectStep: () => dispatch(rejectPendingStep(sKeyStep)),
-        onForceStepPreview: () => dispatch(forceStepPreview(sKeyStep)),
+        onForceStepPreview: () => {
+          if (!signal?.aborted) dispatch(forceStepPreview(sKeyStep));
+        },
         onUndoStep: () => dispatch(undoLastStep(sKeyStep)),
 
         pendingStep: stepSession?.pendingStep ?? null,
@@ -3409,17 +3414,18 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         stepBuildError: sliceState?.stepBuildError ?? null,
         stepBuiltFromAggregate: sliceState?.stepBuiltFromAggregate ?? false,
 
-        onFetchStepSources: handleFetchStepSourcesV2(direction, nodeId, node),
+        onFetchStepSources: handleFetchStepSourcesV2(direction, nodeId, node, signal),
         onCancelStepSources: handleCancelStepSources(direction, nodeId),
         onMergeBaseSources: (baseSources: TechnologySource[]) => {
+          if (signal?.aborted) return;
           const productName = String(node.data?.label ?? "").trim();
           if (!productName) return;
           dispatch(
             mergeBaseSources({ productName, direction, sources: baseSources }),
           );
         },
-        onAggregateStepSources: handleAggregateStepSources(direction, nodeId, node),
-        onBuildStep: handleBuildStep(direction, nodeId, node),
+        onAggregateStepSources: handleAggregateStepSources(direction, nodeId, node, signal),
+        onBuildStep: handleBuildStep(direction, nodeId, node, signal),
         onClearStepState: handleClearStepState(direction, nodeId, node),
       };
 
@@ -3484,6 +3490,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
             provider?: string,
             model?: string,
           ) => {
+            if (signal?.aborted) return;
             // Текст, из которого строим (с правкой в окне, если была), —
             // он же ляжет во вкладку «Технологические маршруты» преобразования.
             const altText = customText || altDesc;
@@ -3514,7 +3521,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
                 // всегда уходило на дефолтный провайдер.
                 ...(provider ? { provider } : {}),
                 ...(model ? { model } : {}),
-              }),
+              }, { signal }),
             );
           };
 
@@ -3522,6 +3529,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
             selectedContinueProductNodeId?: string,
             filteredStep?: import("./store/types").StepChainApiStep,
           ) => {
+            if (signal?.aborted) return;
             const sKey = stepSessionKey(rootNodeId, direction);
             // Шаг принимается в сессию продукта — там история и отмена; у
             // продукта её может ещё не быть, если строили только альтернативы.
@@ -3568,8 +3576,9 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
             dispatch(rejectPendingStep(altStepSKey));
             dispatch(resetStepBuild({ nodeId: altNodeId, direction }));
           };
-          baseResult.onForceStepPreview = () =>
-            dispatch(forceStepPreview(altStepSKey));
+          baseResult.onForceStepPreview = () => {
+            if (!signal?.aborted) dispatch(forceStepPreview(altStepSKey));
+          };
         }
       }
 
@@ -3609,15 +3618,15 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
   );
   // Скрытый мастер автопилота — у своего узла, а не у выбранного: пока шаг
   // строится (минуты), человек смотрит граф и щёлкает по узлам, и щелчок
-  // снимал задание («шаг остановлен», 20.11). Узел тот же — вкладки общие.
+  // снимал задание («шаг остановлен», 20.11).
+  const autoSignal = autoRun?.signal;
   const autoTabs = useMemo(() => {
     if (!autoNode) return null;
-    if (autoNode.id === selectedNodeId) return { down: downTab, up: upTab };
     return {
-      down: buildDirectionTab("down", autoNode.id, autoNode),
-      up: buildDirectionTab("up", autoNode.id, autoNode),
+      down: buildDirectionTab("down", autoNode.id, autoNode, autoSignal),
+      up: buildDirectionTab("up", autoNode.id, autoNode, autoSignal),
     };
-  }, [autoNode, selectedNodeId, downTab, upTab, buildDirectionTab]);
+  }, [autoNode, autoSignal, buildDirectionTab]);
 
   // Группы источников для таблицы: реальные из sourcesPool по всем продуктам.
   // Каждая группа = продукт×направление с пометкой наследования (inheritedFrom)
@@ -3878,7 +3887,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         // В «Фокусе» граф правят, поэтому «Сохранить» есть; «Разложить» и
         // «Очистить» — про полный граф, которого на экране нет.
         canClear={data.nodes.length > 0 && !focusOn}
-        onRelayout={handleRelayout}
+        onRelayout={() => void handleRelayout()}
         canRelayout={data.nodes.length > 0 && !focusOn}
         relayouting={isApplyingLayout}
         saveFlash={saveFlash}
@@ -3988,6 +3997,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
             setCodesHidden(false);
           }}
           autoStart={codesHidden}
+          signal={codesHidden ? codesSignal.current : undefined}
           onDone={(summary) => {
             const done = codesDoneRef.current;
             codesDoneRef.current = null;

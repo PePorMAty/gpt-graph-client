@@ -53,6 +53,7 @@ interface Props {
   onClose: () => void;
   /** Окно открыл автопилот чата: подбор начинается сам, когда пришли промпты. */
   autoStart?: boolean;
+  signal?: AbortSignal;
   /** Подбор закончен — итог строкой (автопилот чата, окно скрыто). */
   onDone?: (summary: string) => void;
 }
@@ -97,7 +98,7 @@ const CodeRow: FC<{ kind: ProductCodeKind; r?: ProductCodeResult }> = ({ kind, r
     </div>
   ) : null;
 
-export const ProductCodesModal: FC<Props> = ({ products, onRemove, onChangeSelection, onClose, autoStart = false, onDone }) => {
+export const ProductCodesModal: FC<Props> = ({ products, onRemove, onChangeSelection, onClose, autoStart = false, signal, onDone }) => {
   const dispatch = useAppDispatch();
   const store = useStore<RootState>();
   const [kinds, setKinds] = useState<Set<ProductCodeKind>>(() => new Set(["okpd2", "tnved"]));
@@ -119,6 +120,17 @@ export const ProductCodesModal: FC<Props> = ({ products, onRemove, onChangeSelec
       abortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (!signal) return;
+    const stop = () => {
+      abortRef.current?.abort();
+      onDone?.("подбор кодов остановлен");
+    };
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
+    return () => signal.removeEventListener("abort", stop);
+  }, [signal, onDone]);
 
   useEffect(() => {
     customPrompts = custom;
@@ -143,6 +155,7 @@ export const ProductCodesModal: FC<Props> = ({ products, onRemove, onChangeSelec
     });
 
   const run = async () => {
+    if (signal?.aborted) return;
     const controller = new AbortController();
     abortRef.current = controller;
     setFatal(null);
@@ -172,6 +185,7 @@ export const ProductCodesModal: FC<Props> = ({ products, onRemove, onChangeSelec
             },
             controller.signal,
           );
+          if (controller.signal.aborted || signal?.aborted) return;
           total += result.requests;
           // Коды — на сам узел: они сохраняются с графом, а у общих
           // названий («Двигатель») только там и живут. Не нашлось — прежний

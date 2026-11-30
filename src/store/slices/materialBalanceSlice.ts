@@ -517,7 +517,7 @@ export function balanceRequestOf(
  * и заканчивается, ничего не положив в граф.
  */
 export const runMaterialBalance =
-  (opts: { force?: boolean } = {}) =>
+  (opts: { force?: boolean; signal?: AbortSignal } = {}) =>
   async (dispatch: AppDispatch, getState: () => RootState): Promise<void> => {
     const state = getState();
     const sel = state.materialBalance.selection;
@@ -558,6 +558,15 @@ export const runMaterialBalance =
     );
     /** Запуск не отменили. */
     const alive = () => getState().materialBalance.jobs[key]?.runId === runId;
+    const cancel = () => {
+      if (alive()) void dispatch(cancelMaterialBalance(key));
+    };
+    const signal = opts.signal;
+    if (signal?.aborted) {
+      cancel();
+      return;
+    }
+    signal?.addEventListener("abort", cancel, { once: true });
 
     const fail = (message: string) => {
       dispatch(jobEnded({ key, error: message }));
@@ -625,74 +634,78 @@ export const runMaterialBalance =
       }
     };
 
-    let started;
     try {
-      started = await startBalance({
-        transformation: nodeRef(t),
-        inputs: ins.map(nodeRef),
-        outputs: outs.map(nodeRef),
-        targets: targetIds,
-        basis: { id: basis.id, amount: 1, unit: "т" },
-        ...(draft.knownData.trim() ? { knownData: draft.knownData.trim() } : {}),
-        ...(prompt.system ? { system: prompt.system } : {}),
-        ...(prompt.template ? { template: prompt.template } : {}),
-        ...getAiRequestFields({ stage: "search" }),
-        ...(opts.force ? { force: true } : {}),
-      });
-    } catch (e) {
-      if (alive()) fail(e instanceof Error ? e.message : String(e));
-      return;
-    }
-
-    if (!alive()) {
-      // Отменили, пока сервер принимал запрос: номера задачи тогда ещё не
-      // было, и снять её на сервере может только этот запуск.
-      if (!started.fromCache) void cancelBalanceJob(started.jobId).catch(() => {});
-      return;
-    }
-
-    if (started.fromCache) {
-      finish(started.result, true, started.nodeIds);
-      return;
-    }
-
-    dispatch(jobRunning({ key, jobId: started.jobId, startedAt: started.startedAt }));
-
-    let misses = 0;
-    for (;;) {
-      await sleep(POLL_MS);
-      if (!alive()) return;
-      let job;
+      let started;
       try {
-        job = await fetchBalanceJob(started.jobId);
-        misses = 0;
+        started = await startBalance({
+          transformation: nodeRef(t),
+          inputs: ins.map(nodeRef),
+          outputs: outs.map(nodeRef),
+          targets: targetIds,
+          basis: { id: basis.id, amount: 1, unit: "т" },
+          ...(draft.knownData.trim() ? { knownData: draft.knownData.trim() } : {}),
+          ...(prompt.system ? { system: prompt.system } : {}),
+          ...(prompt.template ? { template: prompt.template } : {}),
+          ...getAiRequestFields({ stage: "search" }),
+          ...(opts.force ? { force: true } : {}),
+        });
       } catch (e) {
+        if (alive()) fail(e instanceof Error ? e.message : String(e));
+        return;
+      }
+
+      if (!alive()) {
+        // Отменили, пока сервер принимал запрос: номера задачи тогда ещё не
+        // было, и снять её на сервере может только этот запуск.
+        if (!started.fromCache) void cancelBalanceJob(started.jobId).catch(() => {});
+        return;
+      }
+
+      if (started.fromCache) {
+        finish(started.result, true, started.nodeIds);
+        return;
+      }
+
+      dispatch(jobRunning({ key, jobId: started.jobId, startedAt: started.startedAt }));
+
+      let misses = 0;
+      for (;;) {
+        await sleep(POLL_MS);
         if (!alive()) return;
-        const message = e instanceof Error ? e.message : String(e);
-        // Сервер перезапускался — задачи больше нет, ждать нечего.
-        if (/не найден/i.test(message) || ++misses >= MAX_POLL_MISSES) {
-          fail(message);
+        let job;
+        try {
+          job = await fetchBalanceJob(started.jobId);
+          misses = 0;
+        } catch (e) {
+          if (!alive()) return;
+          const message = e instanceof Error ? e.message : String(e);
+          // Сервер перезапускался — задачи больше нет, ждать нечего.
+          if (/не найден/i.test(message) || ++misses >= MAX_POLL_MISSES) {
+            fail(message);
+            return;
+          }
+          continue;
+        }
+        if (!alive()) return;
+        if (job.status === "running") {
+          dispatch(jobStage({ key, stage: job.stage }));
+          continue;
+        }
+        // Такой же расчёт отменили из другой вкладки или другим человеком:
+        // задача на сервере общая.
+        if (job.status === "cancelled") {
+          fail("Расчёт отменили. Запустите его заново, если он нужен.");
           return;
         }
-        continue;
-      }
-      if (!alive()) return;
-      if (job.status === "running") {
-        dispatch(jobStage({ key, stage: job.stage }));
-        continue;
-      }
-      // Такой же расчёт отменили из другой вкладки или другим человеком:
-      // задача на сервере общая.
-      if (job.status === "cancelled") {
-        fail("Расчёт отменили. Запустите его заново, если он нужен.");
+        if (job.status === "failed" || !job.result) {
+          fail(job.error || "Расчёт завершился без ответа");
+          return;
+        }
+        finish(job.result, false);
         return;
       }
-      if (job.status === "failed" || !job.result) {
-        fail(job.error || "Расчёт завершился без ответа");
-        return;
-      }
-      finish(job.result, false);
-      return;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
     }
   };
 

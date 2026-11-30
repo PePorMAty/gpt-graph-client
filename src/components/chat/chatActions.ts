@@ -53,13 +53,6 @@ export function requestAutoFocus(nodeId: string, label: string, direction: "up" 
   window.dispatchEvent(new CustomEvent(CHAT_AUTO_FOCUS, { detail: { nodeId } }));
 }
 
-/** Открыть мастер шага у узла nodeId (название — label) в направлении direction. */
-export function requestStep(nodeId: string, label: string, direction: "up" | "down"): void {
-  // Мастер начинает с направления, выбранного для продукта последним.
-  rememberBuildDirection(label, direction);
-  openCard(nodeId, { kind: "step", direction });
-}
-
 /** Открыть карточку узла на вкладке «Технологическое описание» или «Материальный баланс». */
 export function requestCardTab(nodeId: string, tab: "tech" | "balance"): void {
   openCard(nodeId, { kind: "tab", tab });
@@ -78,21 +71,22 @@ export function showNodes(ids: string[]): void {
   if (ids.length) window.dispatchEvent(new CustomEvent(CHAT_SHOW_NODES, { detail: { ids } }));
 }
 
-/** Окно «Определить коды» с этими продуктами — человеку (режим с подтверждением). */
-export function requestCodes(ids: string[]): void {
-  if (ids.length) window.dispatchEvent(new CustomEvent(CHAT_CODES, { detail: { ids } }));
-}
-
 /**
  * Автопилот: подбор кодов без окна — окно работает скрытым и само начинает
  * подбор. Итог строкой, когда закончит; null — подбор не начался.
  */
-export function runCodesHidden(ids: string[]): Promise<string | null> {
-  if (!ids.length) return Promise.resolve(null);
+export function runCodesHidden(ids: string[], signal: AbortSignal): Promise<string | null> {
+  if (!ids.length || signal.aborted) return Promise.resolve(null);
   return new Promise((resolve) => {
-    const detail = { ids, hidden: true, onDone: resolve, started: false };
+    const finish = (summary: string | null) => {
+      signal.removeEventListener("abort", cancel);
+      resolve(summary);
+    };
+    const cancel = () => finish(null);
+    signal.addEventListener("abort", cancel, { once: true });
+    const detail = { ids, hidden: true, signal, onDone: finish, started: false };
     window.dispatchEvent(new CustomEvent(CHAT_CODES, { detail }));
-    if (!detail.started) resolve(null);
+    if (!detail.started) finish(null);
   });
 }
 
@@ -112,8 +106,9 @@ export function requestDelete(ids: string[]): boolean {
 }
 
 /** Разложить граф заново — как кнопка «Разложить». false — нельзя (фокус, пустой граф). */
-export function requestLayout(): boolean {
-  return ask(CHAT_LAYOUT, { ok: false }).ok;
+export async function requestLayout(signal: AbortSignal): Promise<boolean> {
+  const detail = ask<{ signal: AbortSignal; result?: Promise<boolean> }>(CHAT_LAYOUT, { signal });
+  return (await detail.result) ?? false;
 }
 
 /** Новый продукт на полотне — рядом с nearId или в середине экрана. id нового узла, null — не добавлен. */

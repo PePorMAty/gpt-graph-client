@@ -1,18 +1,6 @@
 // Выполнить предложение ИИ (PG-MIGRATION.md, этапы 4.4–4.6).
 //
-// Одна функция на оба режима чата: в режиме с подтверждением её зовёт кнопка
-// карточки, в автопилоте — сам чат, по всем действиям ответа подряд. Каждое
-// действие — то же, что делает человек: шаг — мастер шага (stepAutopilot.ts),
-// коды — окно «Определить коды», баланс — расчёт по ИТС, переименование и
-// объединение — правки Flow.
-//
-// Автопилот работает без окон (4.6): мастер шага и окно кодов — скрытые,
-// баланс считается без карточки; ход — строкой в чате. С подтверждением
-// окна открываются: человек смотрит и решает.
-//
-// Возвращает итог строкой — его чат показывает под карточкой и в автопилоте
-// отправляет модели («Автопилот: шаг добавлен, новые продукты …»), чтобы она
-// продолжила задачу от того, что получилось на самом деле.
+// Автопилот выполняет действия по очереди и возвращает итоги в разговор.
 
 import type { Store } from "@reduxjs/toolkit";
 
@@ -32,23 +20,20 @@ import { importChain } from "../../utils/importChain";
 import { lastUndoable, takeBefore } from "./chatUndo";
 import { addBookmark, removeBookmark } from "../../store/slices/bookmarksSlice";
 import { fetchProductCard } from "../../store/api/product-card-api";
-import { startAutoStep, type AutoStepUntil } from "../flow-panel/stepAutopilot";
+import { cancelAutoStep, startAutoStep, type AutoStepUntil } from "../flow-panel/stepAutopilot";
 import {
   requestAdd,
   requestAutoFocus,
   requestCardTab,
-  requestCodes,
   requestDelete,
   requestLayout,
   requestMerge,
   requestRename,
-  requestStep,
   requestUnlayout,
   runCodesHidden,
   showNodes,
 } from "./chatActions";
 
-export type ChatMode = "confirm" | "auto";
 export type AppStore = Store<RootState> & { dispatch: AppDispatch };
 
 /** Итог действия: ok — сделано (или открыто человеку), text — что вышло. */
@@ -93,16 +78,20 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const q = (s: string) => `«${s}»`;
 
 /** Дождаться условия: состояние меняется после событий окна и перерисовки. */
-async function waitFor(test: () => boolean, ms: number): Promise<boolean> {
-  for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(100)) if (test()) return true;
+async function waitFor(test: () => boolean, ms: number, signal: AbortSignal): Promise<boolean> {
+  for (const deadline = Date.now() + ms; Date.now() < deadline; await sleep(100)) {
+    signal.throwIfAborted();
+    if (test()) return true;
+  }
+  signal.throwIfAborted();
   return test();
 }
 
-export async function executeProposal(p: ChatProposal, mode: ChatMode, store: AppStore): Promise<ProposalOutcome> {
+export async function executeProposal(p: ChatProposal, store: AppStore, signal: AbortSignal): Promise<ProposalOutcome> {
+  signal.throwIfAborted();
   const nodes = () => store.getState().graph.data.nodes;
   const exists = (id: string) => nodes().some((n) => n.id === id);
   const gone = (label: string): ProposalOutcome => ({ ok: false, text: `узла ${q(label)} уже нет на графе` });
-  const auto = mode === "auto";
 
   switch (p.kind) {
     case "show":
@@ -114,12 +103,8 @@ export async function executeProposal(p: ChatProposal, mode: ChatMode, store: Ap
         showNodes(present.map((n) => n.id));
         return { ok: true, text: `показаны на графе: ${names}` };
       }
-      if (!auto) {
-        requestCodes(present.map((n) => n.id));
-        return { ok: true, text: `открыто окно кодов: ${names}` };
-      }
       // Автопилот: окно кодов скрыто и само подбирает — это запросы к модели.
-      const summary = await runCodesHidden(present.map((n) => n.id));
+      const summary = await runCodesHidden(present.map((n) => n.id), signal);
       return summary ? { ok: true, text: `${names}: ${summary}` } : { ok: false, text: `коды для ${names} не подбирались` };
     }
 
@@ -147,16 +132,16 @@ export async function executeProposal(p: ChatProposal, mode: ChatMode, store: Ap
       return { ok: true, text: `открыто технологическое описание ${q(p.label)}` };
 
     case "balance":
-      return runBalance(p, mode, store, exists);
+      return runBalance(p, store, exists, signal);
 
     case "step":
-      return runStep(p, mode, store, exists);
+      return runStep(p, store, exists, signal);
 
     case "sources":
-      return runSources(p, mode, exists);
+      return runSources(p, exists, signal);
 
     case "alternatives":
-      return runAlternatives(p, store, exists);
+      return runAlternatives(p, store, exists, signal);
 
     case "delete": {
       const present = p.nodes.filter((n) => exists(n.id));
@@ -168,7 +153,7 @@ export async function executeProposal(p: ChatProposal, mode: ChatMode, store: Ap
     }
 
     case "layout":
-      return requestLayout()
+      return await requestLayout(signal)
         ? { ok: true, text: "граф разложен заново (вернуть прежнюю раскладку можно)" }
         : { ok: false, text: "граф не разложен: в «Фокусе» и на пустом графе раскладки нет" };
 
@@ -199,12 +184,10 @@ export async function executeProposal(p: ChatProposal, mode: ChatMode, store: Ap
     case "fillcard": {
       if (!exists(p.nodeId)) return gone(p.label);
       try {
-        await store.dispatch(fetchProductCard({ nodeId: p.nodeId })).unwrap();
+        await store.dispatch(fetchProductCard({ nodeId: p.nodeId }, { signal })).unwrap();
       } catch (e) {
         return { ok: false, text: `карточка ${q(p.label)} не заполнена: ${e instanceof Error ? e.message : String(e)}` };
       }
-      // С подтверждением — показать, что вышло; автопилот окон не открывает.
-      if (!auto) requestCardTab(p.nodeId, "tech");
       return { ok: true, text: `карточка ${q(p.label)} заполнена — вкладка «Технологическое описание»` };
     }
 
@@ -218,7 +201,7 @@ export async function executeProposal(p: ChatProposal, mode: ChatMode, store: Ap
     }
 
     case "import":
-      return runImport(p, store, exists);
+      return runImport(p, store, exists, signal);
 
     case "plan":
       return { ok: true, text: `план «${p.title}» — ждёт «Выполнить план»` };
@@ -243,20 +226,25 @@ export async function executeProposal(p: ChatProposal, mode: ChatMode, store: Ap
 }
 
 /**
- * Мастер шага у узла по заданию until. Автопилот — скрытый мастер (Flow),
- * узел выбран, камера к нему; с подтверждением — мастер в карточке узла.
+ * Скрытый мастер шага выбирает узел и подводит к нему камеру.
  */
-function startStepWizard(
+async function startStepWizard(
   nodeId: string,
   label: string,
   direction: "up" | "down",
   until: AutoStepUntil,
-  { headless, web = false }: { headless: boolean; web?: boolean },
+  signal: AbortSignal,
+  web = false,
 ) {
-  const result = startAutoStep(nodeId, direction, until, { web, headless });
-  if (headless) requestAutoFocus(nodeId, label, direction);
-  else requestStep(nodeId, label, direction);
-  return result;
+  signal.throwIfAborted();
+  const result = startAutoStep(nodeId, direction, until, { web, headless: true, signal });
+  signal.addEventListener("abort", cancelAutoStep, { once: true });
+  try {
+    requestAutoFocus(nodeId, label, direction);
+    return await result;
+  } finally {
+    signal.removeEventListener("abort", cancelAutoStep);
+  }
 }
 
 /**
@@ -267,14 +255,16 @@ async function runImport(
   p: Extract<ChatProposal, { kind: "import" }>,
   store: AppStore,
   exists: (id: string) => boolean,
+  signal: AbortSignal,
 ): Promise<ProposalOutcome> {
   if (!exists(p.nodeId)) return { ok: false, text: `узла ${q(p.label)} уже нет на графе` };
   let library;
   try {
-    library = await loadSavedGraph(p.graphId);
+    library = await loadSavedGraph(p.graphId, signal);
   } catch (e) {
     return { ok: false, text: `граф ${q(p.graphName)} не загрузился: ${e instanceof Error ? e.message : String(e)}` };
   }
+  signal.throwIfAborted();
   const graph = store.getState().graph.data;
   const r = importChain(graph, library.graph ?? { nodes: [], edges: [] }, {
     anchorId: p.nodeId,
@@ -299,7 +289,7 @@ async function runImport(
 
 /**
  * Баланс — как кнопка «Рассчитать» у выбранного для расчёта преобразования.
- * С подтверждением — во вкладке карточки, автопилот — без карточки. Данные
+ * Автопилот считает баланс без открытия карточки. Данные
  * от модели (на тонну какого сырья, «Известные данные») ложатся в черновик
  * расчёта, как если бы их вписал человек. Готовый расчёт из базы приходит
  * за секунды — ждём его; новый идёт минуты — не держим чат, итог придёт
@@ -311,9 +301,9 @@ async function runImport(
  */
 async function runBalance(
   p: Extract<ChatProposal, { kind: "balance" }>,
-  mode: ChatMode,
   store: AppStore,
   exists: (id: string) => boolean,
+  signal: AbortSignal,
 ): Promise<ProposalOutcome> {
   const { nodeId, label } = p;
   if (!exists(nodeId)) return { ok: false, text: `узла ${q(label)} уже нет на графе` };
@@ -322,9 +312,8 @@ async function runBalance(
       (j) => j.transformationId === nodeId && (j.status === "running" || j.status === "starting"),
     );
   if (busy()) return { ok: true, text: `расчёт баланса ${q(label)} уже идёт — итог придёт уведомлением` };
-  if (mode === "auto") store.dispatch(pickBalanceTransformation(nodeId));
-  else requestCardTab(nodeId, "balance");
-  const picked = await waitFor(() => store.getState().materialBalance.selection?.transformationId === nodeId, 5000);
+  store.dispatch(pickBalanceTransformation(nodeId));
+  const picked = await waitFor(() => store.getState().materialBalance.selection?.transformationId === nodeId, 5000, signal);
   if (!picked) return { ok: false, text: `баланс ${q(label)}: преобразование не выбралось для расчёта` };
   // Выбор преобразования начинает черновик заново — данные чата после него.
   const isInput = (id: string) =>
@@ -339,8 +328,8 @@ async function runBalance(
       .filter(([, j]) => j.transformationId === nodeId && j.status === "failed")
       .map(([k]) => k),
   );
-  const running = store.dispatch(runMaterialBalance(p.force ? { force: true } : {}));
-  const finished = await Promise.race([running.then(() => true), sleep(20000).then(() => false)]);
+  await store.dispatch(runMaterialBalance({ force: p.force, signal }));
+  signal.throwIfAborted();
   const after = latest();
   if (after && (!before || after.addedAt !== before.addedAt || after.record.id !== before.record.id)) {
     const r = after.record;
@@ -350,7 +339,6 @@ async function runBalance(
       text: `баланс ${q(label)}: ${STATUS_TEXT[r.status].toLowerCase()}${after.fromCache ? " (готовый расчёт из базы — заново: recalc)" : ""}${reason ? ` — ${reason.replace(/\s+/g, " ").slice(0, 400)}` : ""}`,
     };
   }
-  if (busy() || !finished) return { ok: true, text: `расчёт баланса ${q(label)} идёт — займёт минуты, итог придёт уведомлением` };
   const failed = Object.entries(store.getState().materialBalance.jobs).find(
     ([k, j]) => j.transformationId === nodeId && j.status === "failed" && !failedBefore.has(k),
   );
@@ -359,21 +347,18 @@ async function runBalance(
 }
 
 /**
- * Шаг: мастер у узла проходит этапы сам. В автопилоте — скрытым и с
- * «Добавить шаг», с подтверждением — в карточке до превью: добавляет
- * человек.
+ * Шаг: скрытый мастер у узла проходит этапы и добавляет шаг.
  */
 async function runStep(
   p: Extract<ChatProposal, { kind: "step" }>,
-  mode: ChatMode,
   store: AppStore,
   exists: (id: string) => boolean,
+  signal: AbortSignal,
 ): Promise<ProposalOutcome> {
   if (!exists(p.nodeId)) return { ok: false, text: `узла ${q(p.label)} уже нет на графе` };
   const what = `шаг ${DIR[p.direction]} от ${q(p.label)}`;
   const before = new Set(store.getState().graph.data.nodes.map((n) => n.id));
-  const auto = mode === "auto";
-  const r = await startStepWizard(p.nodeId, p.label, p.direction, auto ? "add" : "preview", { headless: auto });
+  const r = await startStepWizard(p.nodeId, p.label, p.direction, "add", signal);
   if (r.status === "preview") return { ok: true, text: `превью: ${what} — посмотрите и нажмите «Добавить шаг»` };
   if (r.status === "cancelled") return { ok: false, text: `${what} остановлен` };
   if (r.status === "failed") return { ok: false, text: `${what} не построен: ${r.error ?? "ошибка"}` };
@@ -400,12 +385,12 @@ async function runStep(
  */
 async function runSources(
   p: Extract<ChatProposal, { kind: "sources" }>,
-  mode: ChatMode,
   exists: (id: string) => boolean,
+  signal: AbortSignal,
 ): Promise<ProposalOutcome> {
   if (!exists(p.nodeId)) return { ok: false, text: `узла ${q(p.label)} уже нет на графе` };
   const what = `источники для ${q(p.label)} (${DIR[p.direction]}${p.web ? ", поиск в интернете" : ""})`;
-  const r = await startStepWizard(p.nodeId, p.label, p.direction, "sources", { headless: mode === "auto", web: !!p.web });
+  const r = await startStepWizard(p.nodeId, p.label, p.direction, "sources", signal, !!p.web);
   if (r.status === "cancelled") return { ok: false, text: `поиск: ${what} — остановлен` };
   if (r.status !== "sources") return { ok: false, text: `${what}: ${r.error ?? "не нашлись"}` };
   const list = (r.sources ?? []).map(q).join("; ");
@@ -421,10 +406,11 @@ async function runAlternatives(
   p: Extract<ChatProposal, { kind: "alternatives" }>,
   store: AppStore,
   exists: (id: string) => boolean,
+  signal: AbortSignal,
 ): Promise<ProposalOutcome> {
   if (!exists(p.nodeId)) return { ok: false, text: `узла ${q(p.label)} уже нет на графе` };
   const what = `альтернативы ${q(p.label)} (${p.direction === "up" ? "способы получения" : "пути переработки"})`;
-  const r = await startStepWizard(p.nodeId, p.label, p.direction, "aggregate", { headless: true });
+  const r = await startStepWizard(p.nodeId, p.label, p.direction, "aggregate", signal);
   if (r.status === "cancelled") return { ok: false, text: `${what}: остановлено` };
   if (r.status !== "aggregate") return { ok: false, text: `${what}: ${r.error ?? "не нашлись"}` };
   const alts = () =>
@@ -434,7 +420,7 @@ async function runAlternatives(
         (n) => n.data?.chainVariant === "alt" && n.data?.chainRootNodeId === p.nodeId && n.data?.stepAltDirection === p.direction,
       );
   // Узлы альтернатив Flow ставит по обобщению следом.
-  await waitFor(() => alts().length > 0, 1500);
+  await waitFor(() => alts().length > 0, 1500, signal);
   const found = alts();
   if (!found.length) return { ok: true, text: `${what}: в источниках один способ — альтернатив нет` };
   showNodes(found.map((n) => n.id));

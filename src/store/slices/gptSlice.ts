@@ -2228,9 +2228,10 @@ const gptSlice = createSlice({
       .addCase(buildStep.rejected, (state, action) => {
         const session = state.stepChainSessions[action.meta.arg.sessionKey];
         if (session) {
-          session.status = "failed";
-          session.error =
-            (action.payload as string) || "step/build request failed";
+          session.status = action.meta.aborted ? "idle" : "failed";
+          session.error = action.meta.aborted
+            ? null
+            : (action.payload as string) || "step/build request failed";
         }
       });
   },

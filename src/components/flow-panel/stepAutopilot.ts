@@ -47,6 +47,7 @@ export interface AutoStepSnapshot {
   direction: "up" | "down";
   until: AutoStepUntil;
   headless: boolean;
+  signal?: AbortSignal;
   /** Этап словами: «источники из базы», «обобщение», «построение шага»… */
   stage: string;
 }
@@ -80,7 +81,7 @@ export function startAutoStep(
   nodeId: string,
   direction: "up" | "down",
   until: AutoStepUntil,
-  { web = false, headless = false }: { web?: boolean; headless?: boolean } = {},
+  { web = false, headless = false, signal }: { web?: boolean; headless?: boolean; signal?: AbortSignal } = {},
 ): Promise<AutoStepResult> {
   cancelAutoStep();
   return new Promise((resolve) => {
@@ -88,7 +89,7 @@ export function startAutoStep(
       () => finishAutoStep({ status: "failed", error: "шаг строится дольше 15 минут — смотрите мастер" }),
       LIMIT_MS,
     );
-    run = { nodeId, direction, until, web, resolve, timer, snapshot: { nodeId, direction, until, headless, stage: "запуск" } };
+    run = { nodeId, direction, until, web, resolve, timer, snapshot: { nodeId, direction, until, headless, signal, stage: "запуск" } };
     notify();
   });
 }

@@ -185,6 +185,7 @@ export const fetchStepSourcesV2 = createAsyncThunk<
       },
     );
 
+    thunkApi.signal.throwIfAborted();
     if (!res.data?.success) {
       // Сервер называет причину в error (какая модель и что с ней не так);
       // раньше она терялась, и в ленту уходило «отказ без причины».
@@ -245,7 +246,7 @@ export const fetchStepSourcesV2 = createAsyncThunk<
             // обобщение как «нет ни одного technology_description».
             sources: enrichSourcesFromNodes(poolSources, graph.data.nodes),
             existingChain,
-          }),
+          }, { signal: thunkApi.signal }),
         );
       }
     }
@@ -424,7 +425,7 @@ export const aggregateStepSources = createAsyncThunk<
           ? { customUserPrompt: args.customUserPrompt }
           : {}),
       },
-      { headers: { "Content-Type": "application/json" } },
+      { headers: { "Content-Type": "application/json" }, signal: thunkApi.signal },
     );
 
     if (!res.data?.success) {
@@ -553,7 +554,7 @@ export const buildStep = createAsyncThunk<
         ...(args.provider ? { provider: args.provider } : {}),
         ...(args.model ? { model: args.model } : {}),
       },
-      { headers: { "Content-Type": "application/json" } },
+      { headers: { "Content-Type": "application/json" }, signal: thunkApi.signal },
     );
 
     if (!res.data?.success) {

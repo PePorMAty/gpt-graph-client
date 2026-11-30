@@ -6,7 +6,7 @@
 // localStorage может быть недоступен (приватный режим, переполнен) — тогда
 // разговор живёт до перезагрузки страницы, чат работает.
 
-import type { ChatProposal } from "../../store/api/chat-api";
+import type { ChatMode, ChatProposal } from "../../store/api/chat-api";
 
 export interface ChatMessage {
   id: string;
@@ -78,11 +78,11 @@ export function saveConversation(key: string, messages: ChatMessage[]): void {
 }
 
 /** Реплики для модели: только текст, без ошибок, последние HISTORY_TURNS. */
-export function historyFor(messages: ChatMessage[]): { role: "user" | "assistant"; content: string }[] {
+export function historyFor(messages: ChatMessage[], mode: ChatMode): { role: "user" | "assistant"; content: string }[] {
   return messages
-    .filter((m) => !m.error && m.content.trim())
+    .filter((m) => !m.error && (mode === "auto" || !m.auto) && m.content.trim())
     .slice(-HISTORY_TURNS)
-    .map((m) => ({ role: m.role, content: m.content + actionsNote(m) }));
+    .map((m) => ({ role: m.role, content: mode === "auto" ? m.content + actionsNote(m) : m.content }));
 }
 
 /**
@@ -111,16 +111,18 @@ function actionsNote(m: ChatMessage): string {
 
 const MODE_KEY = "chat:mode";
 
-/** Режим, выбранный последним: с подтверждением, пока автопилот не включали. */
-export function loadChatMode(): "confirm" | "auto" {
+/** Режим, выбранный последним: информационный, пока автопилот не включали. */
+export function loadChatMode(): ChatMode {
   try {
-    return localStorage.getItem(MODE_KEY) === "auto" ? "auto" : "confirm";
+    const stored = localStorage.getItem(MODE_KEY);
+    if (stored === "confirm") saveChatMode("info");
+    return stored === "auto" ? "auto" : "info";
   } catch {
-    return "confirm";
+    return "info";
   }
 }
 
-export function saveChatMode(mode: "confirm" | "auto"): void {
+export function saveChatMode(mode: ChatMode): void {
   try {
     localStorage.setItem(MODE_KEY, mode);
   } catch {

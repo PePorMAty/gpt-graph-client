@@ -7,8 +7,7 @@
 // Каждое действие ведёт в то, что на сайте уже есть (chatRunner.ts).
 //
 // Два режима (4.4), переключаются в панели:
-// - с подтверждением — действие карточкой с кнопкой; шаг мастер проходит сам
-//   до превью, «Добавить шаг» жмёт человек;
+// - информационный — ответы со ссылками;
 // - автопилот — действия ответа выполняются сразу, по очереди; итог уходит
 //   модели («Автопилот: …»), и она продолжает задачу, пока не выполнит её
 //   или не упрётся в пределы (MAX_AUTO_ROUNDS, MAX_AUTO_STEPS). «Стоп»
@@ -33,12 +32,13 @@ import {
   isKnownProposal,
   streamChat,
   type ChatDone,
+  type ChatMode,
   type ChatProposal,
 } from "../../store/api/chat-api";
 import { plural } from "../../utils/plural";
 import { showToast } from "../toast/toastStore";
 import { ChatIcon, CloseIcon, SendIcon, TrashIcon } from "../icons";
-import { cancelAutoStep, getAutoStepSnapshot, subscribeAutoStep } from "../flow-panel/stepAutopilot";
+import { getAutoStepSnapshot, subscribeAutoStep } from "../flow-panel/stepAutopilot";
 import {
   DEFAULT_CHAT_MODEL,
   addRequestsToday,
@@ -54,7 +54,7 @@ import {
   saveConversation,
   type ChatMessage,
 } from "./chatStore";
-import { executeProposal, GRAPH_CHANGES, NOT_ACTIONS, UNDOABLE, type AppStore, type ChatMode } from "./chatRunner";
+import { executeProposal, GRAPH_CHANGES, NOT_ACTIONS, UNDOABLE, type AppStore } from "./chatRunner";
 import { canUndo, forgetUndo, getUndoVersion, rememberBefore, subscribeUndo, takeBefore } from "./chatUndo";
 import { setGraphData } from "../../store/slices/gptSlice";
 import { pushHistory } from "../../store/slices/historySlice";
@@ -78,29 +78,33 @@ const FILLCARD_AT_ONCE = 3;
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 const DIR = { up: "вверх", down: "вниз" } as const;
 const q = (s: string) => `«${s}»`;
+const needsConfirmation = (p: ChatProposal) => p.kind === "delete" || p.kind === "merge";
+
+interface PendingConfirmation {
+  messageId: string;
+  index: number;
+  answer: (approved: boolean) => void;
+}
 
 /**
- * Как показать предложение. edits — меняет граф: в режиме чтения кнопка
- * недоступна. keep — только открывает окно или камеру: карточка остаётся,
+ * Как показать предложение. keep — карточка остаётся видимой после действия,
  * к ней можно вернуться; сделанная правка из разговора уходит.
  */
 function proposalView(p: ChatProposal): {
   title: string;
   note?: string;
   action: string;
-  edits: boolean;
   keep: boolean;
 } {
   switch (p.kind) {
     case "step":
-      return { title: `Шаг ${DIR[p.direction]} от ${q(p.label)}`, action: "Построить шаг", edits: true, keep: false };
+      return { title: `Шаг ${DIR[p.direction]} от ${q(p.label)}`, action: "Построить шаг", keep: false };
     case "show":
-      return { title: `Показать на графе: ${p.nodes.map((n) => q(n.label)).join(", ")}`, action: "Показать", edits: false, keep: true };
+      return { title: `Показать на графе: ${p.nodes.map((n) => q(n.label)).join(", ")}`, action: "Показать", keep: true };
     case "codes":
       return {
         title: `Коды ОКПД2 и ТН ВЭД: ${p.nodes.map((n) => q(n.label)).join(", ")}`,
         action: "Открыть окно кодов",
-        edits: true,
         keep: true,
       };
     case "balance":
@@ -111,26 +115,23 @@ function proposalView(p: ChatProposal): {
             .filter(Boolean)
             .join("\n") || undefined,
         action: "Рассчитать",
-        edits: true,
         keep: true,
       };
     case "tech":
-      return { title: `Технологическое описание: ${q(p.label)}`, action: "Открыть описание", edits: false, keep: true };
+      return { title: `Технологическое описание: ${q(p.label)}`, action: "Открыть описание", keep: true };
     case "rename":
-      return { title: `Переименовать ${q(p.label)} → ${q(p.newLabel)}`, action: "Переименовать", edits: true, keep: false };
+      return { title: `Переименовать ${q(p.label)} → ${q(p.newLabel)}`, action: "Переименовать", keep: false };
     case "merge":
       return {
         title: `Объединить ${q(p.fromLabel)} с ${q(p.intoLabel)}`,
         note: `Связи ${q(p.fromLabel)} перейдут к ${q(p.intoLabel)}, узел ${q(p.fromLabel)} исчезнет.`,
         action: "Объединить",
-        edits: true,
         keep: false,
       };
     case "add":
       return {
         title: `Добавить продукт ${q(p.label)}${p.nearLabel ? ` рядом с ${q(p.nearLabel)}` : ""}`,
         action: "Добавить",
-        edits: true,
         keep: false,
       };
     case "sources":
@@ -138,27 +139,24 @@ function proposalView(p: ChatProposal): {
         title: `Источники для ${q(p.label)} ${DIR[p.direction]}${p.web ? " — поиск в интернете" : ""}`,
         note: p.web ? "Поиск моделью идёт минуты и стоит запросов." : "Сначала разделы базы, нет их — поиск в интернете.",
         action: "Найти источники",
-        edits: true,
         keep: true,
       };
     case "delete":
       return {
         title: `Удалить: ${p.nodes.map((n) => q(n.label)).join(", ")}`,
-        note: "Узлы исчезнут вместе со связями — назад не вернуть.",
+        note: "Узлы исчезнут вместе со связями.",
         action: "Удалить",
-        edits: true,
         keep: false,
       };
     case "layout":
-      return { title: "Разложить граф заново", action: "Разложить", edits: true, keep: false };
+      return { title: "Разложить граф заново", action: "Разложить", keep: false };
     case "unlayout":
-      return { title: "Вернуть прежнюю раскладку", action: "Вернуть", edits: true, keep: false };
+      return { title: "Вернуть прежнюю раскладку", action: "Вернуть", keep: false };
     case "alternatives":
       return {
         title: `Альтернативы ${q(p.label)} — ${p.direction === "up" ? "способы получения" : "пути переработки"}`,
         note: "Без построения шага: мастер найдёт источники и обобщит их, варианты встанут на граф фиолетовыми.",
         action: "Найти альтернативы",
-        edits: true,
         keep: false,
       };
     case "describe":
@@ -168,7 +166,6 @@ function proposalView(p: ChatProposal): {
           .filter(Boolean)
           .join("\n"),
         action: "Записать",
-        edits: true,
         keep: false,
       };
     case "fillcard":
@@ -176,14 +173,12 @@ function proposalView(p: ChatProposal): {
         title: `Заполнить карточку ${q(p.label)}`,
         note: "«Технологическое описание» заполняет модель отдельным запросом.",
         action: "Заполнить",
-        edits: true,
         keep: false,
       };
     case "bookmark":
       return {
         title: `${p.remove ? "Убрать из закладок" : "В закладки"}: ${p.nodes.map((n) => q(n.label)).join(", ")}`,
         action: p.remove ? "Убрать" : "Добавить",
-        edits: false,
         keep: false,
       };
     case "undo":
@@ -191,7 +186,6 @@ function proposalView(p: ChatProposal): {
         title: "Отменить действия ИИ",
         note: "Граф вернётся, каким был до действий прошлого ответа чата.",
         action: "Отменить",
-        edits: true,
         keep: false,
       };
     case "plan":
@@ -204,7 +198,6 @@ function proposalView(p: ChatProposal): {
           .filter(Boolean)
           .join("\n"),
         action: "Выполнить план",
-        edits: true,
         keep: false,
       };
     case "import":
@@ -212,11 +205,10 @@ function proposalView(p: ChatProposal): {
         title: `Из графа ${q(p.graphName)}: ${p.direction === "up" ? "как получают" : "что делают из"} ${q(p.label)}`,
         note: `Готовые шаги библиотеки (${p.depth} ${plural(p.depth, "уровень", "уровня", "уровней")}) встанут у продукта — без запросов к модели. Продукты, что уже есть на графе, не дублируются.`,
         action: "Взять",
-        edits: true,
         keep: false,
       };
     case "report":
-      return { title: `Отчёт: ${p.title}`, action: "Скачать .md", edits: false, keep: true };
+      return { title: `Отчёт: ${p.title}`, action: "Скачать .md", keep: true };
   }
 }
 
@@ -258,11 +250,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
   });
   // Автопилот всё делает сам — на графе только для чтения его нет.
   const [chosenMode, setChosenMode] = useState<ChatMode>(loadChatMode);
-  const mode: ChatMode = readOnly ? "confirm" : chosenMode;
-  const chooseMode = (m: ChatMode) => {
-    setChosenMode(m);
-    saveChatMode(m);
-  };
+  const mode: ChatMode = readOnly ? "info" : chosenMode;
   const { config } = useAiConfig();
   // Модель чата — своя (chatStore.DEFAULT_CHAT_MODEL): провайдер общий с
   // построением шагов, модель выбирается здесь, под полем ввода.
@@ -287,6 +275,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
   // Ответ, чьи действия автопилот сейчас выполняет: у его карточек вместо
   // кнопок — «в работе» (20.11: «Построить шаг» висела, пока шаг строился).
   const [autoMsgId, setAutoMsgId] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(null);
   // Сколько узлов выделено на полотне: ИИ видит их списком («для всех
   // выделенных»). Число, а не узлы: панель не перерисовывается от перетаскивания.
   const selectedCount = useAppSelector((s) => s.graph.data.nodes.reduce((k, n) => k + (n.selected ? 1 : 0), 0));
@@ -294,8 +283,19 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
   useSyncExternalStore(subscribeUndo, getUndoVersion);
   const [today, setToday] = useState(requestsToday);
   const abortRef = useRef<AbortController | null>(null);
-  // «Стоп» в автопилоте: не только запрос к модели, но и очередь действий.
-  const stoppedRef = useRef(false);
+  const stop = useCallback(() => {
+    abortRef.current?.abort();
+  }, []);
+  const chooseMode = (next: ChatMode) => {
+    if (next === mode || readOnly) return;
+    stop();
+    setLive([]);
+    setChosenMode(next);
+    saveChatMode(next);
+  };
+  useEffect(() => {
+    if (mode === "info") stop();
+  }, [mode, stop]);
   const listRef = useRef<HTMLDivElement>(null);
   // Выбранный узел — на момент каждого запроса: автопилот сам выбирает узлы.
   const selectedRef = useRef(selectedNodeId);
@@ -319,12 +319,10 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
       return;
     }
     generation.current++;
-    stoppedRef.current = true;
-    abortRef.current?.abort();
-    cancelAutoStep();
+    stop();
     forgetUndo();
     setMessages(stored);
-  }, [key, firstNodeId]);
+  }, [key, firstNodeId, stop]);
 
   useEffect(() => {
     saveConversation(loadedFor.current, messages);
@@ -336,13 +334,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
   }, [messages, live]);
 
   // Панель закрыли посреди ответа — запрос к модели больше не нужен.
-  useEffect(() => () => abortRef.current?.abort(), []);
-
-  const stop = () => {
-    stoppedRef.current = true;
-    abortRef.current?.abort();
-    cancelAutoStep();
-  };
+  useEffect(() => stop, [stop]);
 
   /**
    * Сообщение человека — и, в автопилоте, круги «действия → итог модели»,
@@ -353,7 +345,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
   const send = useCallback(
     async (text: string, opts: { planSteps?: number } = {}) => {
       const message = text.trim();
-      if (!message || busy) return;
+      if (!message || abortRef.current) return;
       // Одобренный план — пределы автопилота по его пунктам: «построй
       // цепочку до фенола» — это больше шести шагов и четырёх кругов.
       const maxSteps = Math.min(MAX_PLAN, Math.max(MAX_AUTO_STEPS, (opts.planSteps ?? 0) + 2));
@@ -362,7 +354,6 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
       const runMode = mode;
       const ctrl = new AbortController();
       abortRef.current = ctrl;
-      stoppedRef.current = false;
       setInput("");
       setBusy(true);
       let convo = messagesRef.current;
@@ -372,149 +363,175 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
         convo = next;
         if (generation.current === gen) setMessages(next);
       };
-
-      for (let round = 0; ; round++) {
-        const history = historyFor(convo);
-        show([...convo, ask]);
-        setLive([]);
-        const { nodes, edges } = store.getState().graph.data;
-        // Последние изменения графа (его история, новые сверху): «построй
-        // дальше» модель продолжает от последнего шага.
-        const recent = store
-          .getState()
-          .history.entries.slice(0, 8)
-          .map((e) => ({ title: e.title, details: e.details }));
-        const pool = store.getState().graph.sourcesPool;
-        const graph = buildChatSlice(nodes, edges, {
-          name: graphName,
-          selectedNodeId: selectedRef.current,
-          recent,
-          sourcesOf: (label, dir) => pool[sourcesPoolKey(label, dir)]?.sources,
-        });
-        let reply: ChatMessage;
-        let done: ChatDone | null = null;
-        try {
-          done = await streamChat(
-            {
-              message: ask.content,
-              history,
-              graph,
-              proposals: CHAT_PROPOSAL_KINDS,
-              mode: runMode,
-              ...(ask.auto ? { continuation: true } : {}),
-              ...(config.provider ? { provider: config.provider } : {}),
-              ...(chatModel ? { model: chatModel } : {}),
-            },
-            (e) => {
-              if (e.type === "tool") setLive((l) => [...l, e.summary]);
-            },
-            ctrl.signal,
-          );
-          addRequestsToday(done.usage.requests);
-          reply = {
-            id: newId(),
-            role: "assistant",
-            content: done.reply || "Модель ничего не ответила — спросите иначе.",
-            tools: done.tools.map((t) => t.summary),
-            proposals: done.proposals,
-            requests: done.usage.requests,
-          };
-        } catch (e) {
-          reply = {
-            id: newId(),
-            role: "assistant",
-            content: ctrl.signal.aborted
-              ? "Остановлено."
-              : e instanceof ChatUnavailableError
-                ? e.message
-                : `Не получилось: ${e instanceof Error ? e.message : String(e)}`,
-            error: true,
-          };
-        }
-        if (generation.current !== gen) break;
-        show([...convo, reply]);
-        setToday(requestsToday());
-        if (!done?.proposals.length || runMode !== "auto" || stoppedRef.current) break;
-
-        // ── Автопилот: действия ответа — по очереди, итог — под карточкой ──
-        const results: string[] = [];
-        setAutoMsgId(reply.id);
-        const record = (i: number, outcome: { ok: boolean; text: string }) => {
-          results.push(outcome.text);
-          show(convo.map((m) => (m.id === reply.id ? { ...m, results: { ...m.results, [i]: outcome } } : m)));
+      const stopped = () => ctrl.signal.aborted || generation.current !== gen;
+      const confirm = (messageId: string, index: number) => new Promise<boolean>((resolve) => {
+        const answer = (approved: boolean) => {
+          ctrl.signal.removeEventListener("abort", cancel);
+          setConfirmation(null);
+          resolve(approved);
         };
-        const run = (p: ChatProposal) =>
-          executeProposal(p, "auto", store).catch((e: unknown) => ({
-            ok: false,
-            text: `не вышло: ${e instanceof Error ? e.message : String(e)}`,
-          }));
-        const list = done.proposals;
-        for (let i = 0; i < list.length; ) {
-          if (stoppedRef.current || generation.current !== gen) break;
-          const p = list[i];
-          // Карточки многих узлов («для всех выделенных») — по FILLCARD_AT_ONCE
-          // сразу: каждая — запрос к модели на десятки секунд, по одной 25
-          // узлов заполнялись бы четверть часа.
-          if (p.kind === "fillcard") {
-            rememberBefore(reply.id, store.getState().graph.data);
-            let j = i;
-            while (j < list.length && list[j].kind === "fillcard") j++;
-            const queue = list.slice(i, j).map((x, k) => [i + k, x] as const);
-            let done = 0;
-            const total = queue.length;
-            setLive([`Автопилот: карточки — 0 из ${total}…`]);
-            const worker = async () => {
-              for (let next = queue.shift(); next; next = queue.shift()) {
-                if (stoppedRef.current || generation.current !== gen) return;
-                record(next[0], await run(next[1]));
-                setLive([`Автопилот: карточки — ${++done} из ${total}…`]);
-              }
-            };
-            await Promise.all(Array.from({ length: Math.min(FILLCARD_AT_ONCE, total) }, worker));
-            i = j;
-            continue;
-          }
-          let outcome: { ok: boolean; text: string };
-          // План и отчёт — не действия: план ждёт кнопки человека.
-          if (NOT_ACTIONS.includes(p.kind)) {
-            i++;
-            continue;
-          }
-          if (UNDOABLE.includes(p.kind)) rememberBefore(reply.id, store.getState().graph.data);
-          if (p.kind === "step" && steps >= maxSteps) {
-            outcome = { ok: false, text: `шаг от ${q(p.label)} пропущен: на одно сообщение не больше ${maxSteps} шагов` };
-          } else {
-            if (p.kind === "step") steps++;
-            setLive([`Автопилот: ${proposalView(p).title}…`]);
-            outcome = await run(p);
-          }
-          record(i, outcome);
-          i++;
-        }
-        setAutoMsgId(null);
-        const changed = done.proposals.some((p) => GRAPH_CHANGES.includes(p.kind));
-        if (!changed || !results.length || stoppedRef.current || generation.current !== gen) break;
-        if (round + 1 >= maxRounds) {
-          show([
-            ...convo,
-            {
+        const cancel = () => answer(false);
+        ctrl.signal.addEventListener("abort", cancel, { once: true });
+        setConfirmation({ messageId, index, answer });
+      });
+
+      try {
+        for (let round = 0; ; round++) {
+          const history = historyFor(convo, runMode);
+          show([...convo, ask]);
+          setLive([]);
+          const { nodes, edges } = store.getState().graph.data;
+          // Последние изменения графа (его история, новые сверху): «построй
+          // дальше» модель продолжает от последнего шага.
+          const recent = store
+            .getState()
+            .history.entries.slice(0, 8)
+            .map((e) => ({ title: e.title, details: e.details }));
+          const pool = store.getState().graph.sourcesPool;
+          const graph = buildChatSlice(nodes, edges, {
+            name: graphName,
+            selectedNodeId: selectedRef.current,
+            recent,
+            sourcesOf: (label, dir) => pool[sourcesPoolKey(label, dir)]?.sources,
+          });
+          let reply: ChatMessage;
+          let done: ChatDone | null = null;
+          try {
+            done = await streamChat(
+              {
+                message: ask.content,
+                history,
+                graph,
+                proposals: runMode === "auto" ? CHAT_PROPOSAL_KINDS : [],
+                mode: runMode,
+                ...(ask.auto ? { continuation: true } : {}),
+                ...(config.provider ? { provider: config.provider } : {}),
+                ...(chatModel ? { model: chatModel } : {}),
+              },
+              (e) => {
+                if (e.type === "tool") setLive((l) => [...l, e.summary]);
+              },
+              ctrl.signal,
+            );
+            addRequestsToday(done.usage.requests);
+            reply = {
               id: newId(),
-              role: "user",
-              auto: true,
-              content: `Автопилот: ${results.join("; ")}. Остановился: не больше ${maxRounds} кругов на одно сообщение — напишите «дальше».`,
-            },
-          ]);
-          break;
+              role: "assistant",
+              content: done.reply || "Модель ничего не ответила — спросите иначе.",
+              tools: done.tools.map((t) => t.summary),
+              proposals: done.proposals,
+              requests: done.usage.requests,
+            };
+          } catch (e) {
+            reply = {
+              id: newId(),
+              role: "assistant",
+              content: ctrl.signal.aborted
+                ? "Остановлено."
+                : e instanceof ChatUnavailableError
+                  ? e.message
+                  : `Не получилось: ${e instanceof Error ? e.message : String(e)}`,
+              error: true,
+            };
+          }
+          if (generation.current !== gen) break;
+          show([...convo, reply]);
+          setToday(requestsToday());
+          if (!done?.proposals.length || runMode !== "auto" || stopped()) break;
+
+          // ── Автопилот: действия ответа — по очереди, итог — под карточкой ──
+          const results: string[] = [];
+          setAutoMsgId(reply.id);
+          const record = (i: number, outcome: { ok: boolean; text: string }) => {
+            results.push(outcome.text);
+            show(convo.map((m) => (m.id === reply.id ? { ...m, results: { ...m.results, [i]: outcome } } : m)));
+          };
+          const run = (p: ChatProposal) =>
+            executeProposal(p, store, ctrl.signal).catch((e: unknown) => ({
+              ok: false,
+              text: `не вышло: ${e instanceof Error ? e.message : String(e)}`,
+            }));
+          const list = done.proposals;
+          for (let i = 0; i < list.length; ) {
+            if (stopped()) break;
+            const p = list[i];
+            // Карточки многих узлов («для всех выделенных») — по FILLCARD_AT_ONCE
+            // сразу: каждая — запрос к модели на десятки секунд, по одной 25
+            // узлов заполнялись бы четверть часа.
+            if (p.kind === "fillcard") {
+              rememberBefore(reply.id, store.getState().graph.data);
+              let j = i;
+              while (j < list.length && list[j].kind === "fillcard") j++;
+              const queue = list.slice(i, j).map((x, k) => [i + k, x] as const);
+              let done = 0;
+              const total = queue.length;
+              setLive([`Автопилот: карточки — 0 из ${total}…`]);
+              const worker = async () => {
+                for (let next = queue.shift(); next; next = queue.shift()) {
+                  if (stopped()) return;
+                  const result = await run(next[1]);
+                  if (stopped()) return;
+                  record(next[0], result);
+                  setLive([`Автопилот: карточки — ${++done} из ${total}…`]);
+                }
+              };
+              await Promise.all(Array.from({ length: Math.min(FILLCARD_AT_ONCE, total) }, worker));
+              i = j;
+              continue;
+            }
+            let outcome: { ok: boolean; text: string };
+            // План и отчёт — не действия: план ждёт кнопки человека.
+            if (NOT_ACTIONS.includes(p.kind)) {
+              i++;
+              continue;
+            }
+            if (needsConfirmation(p)) {
+              setLive([]);
+              const approved = await confirm(reply.id, i);
+              if (stopped()) break;
+              if (!approved) {
+                record(i++, { ok: false, text: "действие отклонено" });
+                continue;
+              }
+            }
+            if (UNDOABLE.includes(p.kind)) rememberBefore(reply.id, store.getState().graph.data);
+            if (p.kind === "step" && steps >= maxSteps) {
+              outcome = { ok: false, text: `шаг от ${q(p.label)} пропущен: на одно сообщение не больше ${maxSteps} шагов` };
+            } else {
+              if (p.kind === "step") steps++;
+              setLive([`Автопилот: ${proposalView(p).title}…`]);
+              outcome = await run(p);
+            }
+            if (stopped()) break;
+            record(i, outcome);
+            i++;
+          }
+          setAutoMsgId(null);
+          const changed = done.proposals.some((p) => GRAPH_CHANGES.includes(p.kind));
+          if (!changed || !results.length || stopped()) break;
+          if (round + 1 >= maxRounds) {
+            show([
+              ...convo,
+              {
+                id: newId(),
+                role: "user",
+                auto: true,
+                content: `Автопилот: ${results.join("; ")}. Остановился: не больше ${maxRounds} кругов на одно сообщение — напишите «дальше».`,
+              },
+            ]);
+            break;
+          }
+          // Итог — модели: следующий шаг она строит от того, что получилось.
+          ask = { id: newId(), role: "user", auto: true, content: `Автопилот: ${results.join("; ")}.` };
         }
-        // Итог — модели: следующий шаг она строит от того, что получилось.
-        ask = { id: newId(), role: "user", auto: true, content: `Автопилот: ${results.join("; ")}.` };
+      } finally {
+        abortRef.current = null;
+        setLive([]);
+        setAutoMsgId(null);
+        setBusy(false);
       }
-      if (abortRef.current === ctrl) abortRef.current = null;
-      setLive([]);
-      setAutoMsgId(null);
-      setBusy(false);
     },
-    [busy, graphName, mode, store, config.provider, chatModel],
+    [graphName, mode, store, config.provider, chatModel],
   );
 
   const closeProposal = (msgId: string, index: number) =>
@@ -522,8 +539,8 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
       list.map((m) => (m.id === msgId ? { ...m, closed: [...(m.closed ?? []), index] } : m)),
     );
 
-  /** Кнопка карточки (режим с подтверждением): то же действие, что делает автопилот. */
-  const runProposal = (msgId: string, index: number, p: ChatProposal) => {
+  const runProposal = async (msgId: string, index: number, p: ChatProposal) => {
+    if (mode !== "auto" || abortRef.current) return;
     if (p.kind === "plan") {
       closeProposal(msgId, index);
       void send(`Выполняй план «${p.title}»:\n${p.steps.map((x, i) => `${i + 1}. ${x}`).join("\n")}`, { planSteps: p.steps.length });
@@ -535,13 +552,23 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
     }
     if (!proposalView(p).keep) closeProposal(msgId, index);
     if (UNDOABLE.includes(p.kind)) rememberBefore(msgId, store.getState().graph.data);
-    void executeProposal(p, "confirm", store).then((r) => {
-      if (!r.ok) showToast("error", r.text.charAt(0).toUpperCase() + r.text.slice(1));
-    });
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setBusy(true);
+    try {
+      const result = await executeProposal(p, store, ctrl.signal);
+      if (!ctrl.signal.aborted && !result.ok) showToast("error", result.text);
+    } catch (e) {
+      if (!ctrl.signal.aborted) showToast("error", e instanceof Error ? e.message : String(e));
+    } finally {
+      abortRef.current = null;
+      setBusy(false);
+    }
   };
 
   /** Граф — как до действий ответа; модели — что человек их отменил. */
   const undoReply = (msgId: string) => {
+    if (mode !== "auto" || abortRef.current) return;
     const before = takeBefore(msgId);
     if (!before) return;
     store.dispatch(setGraphData(before));
@@ -554,12 +581,14 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
   };
 
   const clear = () => {
+    generation.current++;
     stop();
     forgetUndo();
     setMessages([]);
   };
 
   const conversationRequests = messages.reduce((n, m) => n + (m.requests ?? 0), 0);
+  const visibleMessages = mode === "auto" ? messages : messages.filter((m) => !m.auto);
 
   return (
     <aside className={styles.panel} aria-label="Чат с ИИ">
@@ -589,20 +618,19 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
       <div className={styles.modes} role="group" aria-label="Режим чата">
         <button
           type="button"
-          className={`${styles.mode} ${mode === "confirm" ? styles.modeOn : ""}`}
-          aria-pressed={mode === "confirm"}
-          onClick={() => chooseMode("confirm")}
-          disabled={busy}
-          data-tooltip="ИИ называет действие карточкой, вы подтверждаете кнопкой"
+          className={`${styles.mode} ${mode === "info" ? styles.modeOn : ""}`}
+          aria-pressed={mode === "info"}
+          onClick={() => chooseMode("info")}
+          data-tooltip="Ответы о продуктах и технологиях со ссылками на источники"
         >
-          С подтверждением
+          Информационный
         </button>
         <button
           type="button"
           className={`${styles.mode} ${mode === "auto" ? styles.modeOn : ""}`}
           aria-pressed={mode === "auto"}
           onClick={() => chooseMode("auto")}
-          disabled={busy || readOnly}
+          disabled={readOnly}
           data-tooltip={readOnly ? "Граф только для чтения" : "ИИ сам строит шаги и правит граф, пока не выполнит задачу"}
         >
           Автопилот
@@ -610,17 +638,16 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
       </div>
 
       <div className={styles.list} ref={listRef}>
-        {!messages.length && !busy && (
+        {!visibleMessages.length && !busy && (
           <div className={styles.empty}>
             <p>
               Спросите о продуктах и технологиях — ИИ посмотрит базу справочников ИТС, графы библиотеки
-              и этот граф и ответит со ссылками. Попросите действие — «построй 2 шага вниз от фенола»,
-              «покажи альтернативы», «рассчитай баланс», «добавь продукт».
+              и этот граф и ответит со ссылками.
             </p>
             <p className={styles.hint}>
               {mode === "auto"
-                ? `Автопилот: ИИ делает всё сам — строит шаги (мастер проходит этапы и добавляет шаг), правит граф и продолжает, пока не выполнит задачу. На одно сообщение — до ${MAX_AUTO_STEPS} шагов; «Стоп» останавливает.`
-                : "С подтверждением: каждое действие — карточка с кнопкой. Шаг мастер проходит сам до превью, «Добавить шаг» нажимаете вы."}
+                ? `Автопилот строит до ${MAX_AUTO_STEPS} шагов на сообщение. Удаление и объединение узлов нужно подтвердить. «Стоп» останавливает работу.`
+                : "Информационный режим отвечает на вопросы по графу и базе справочников."}
             </p>
             {selectedLabel &&
               EXAMPLES.map((q) => (
@@ -632,7 +659,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
           </div>
         )}
 
-        {messages.map((m) =>
+        {visibleMessages.map((m) =>
           m.role === "user" ? (
             <div key={m.id} className={m.auto ? styles.autoNote : styles.user}>
               {m.content}
@@ -650,15 +677,16 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
                 </details>
               )}
               <div className={styles.markdown}>
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
+                <ReactMarkdown remarkPlugins={[remarkGfm]} disallowedElements={["img"]}>{m.content}</ReactMarkdown>
               </div>
-              {m.proposals?.map((p, i) => {
+              {mode === "auto" && m.proposals?.map((p, i) => {
                 // Индекс — номер в ответе (closed хранит номера), поэтому
                 // незнакомое предложение пропускается здесь, а не фильтром.
                 if (m.closed?.includes(i) || !isKnownProposal(p)) return null;
                 const v = proposalView(p);
                 const why = "why" in p ? p.why : undefined;
                 const result = m.results?.[i];
+                const pending = confirmation?.messageId === m.id && confirmation.index === i ? confirmation : null;
                 return (
                   <div key={i} className={styles.proposal}>
                     <div className={styles.proposalTitle}>{v.title}</div>
@@ -670,6 +698,15 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
                         {result.ok ? "✓ " : "✗ "}
                         {result.text}
                       </div>
+                    ) : pending ? (
+                      <div className={styles.proposalActions}>
+                        <button type="button" className={styles.primary} onClick={() => pending.answer(true)}>
+                          {v.action}
+                        </button>
+                        <button type="button" className={styles.secondary} onClick={() => pending.answer(false)}>
+                          Отклонить
+                        </button>
+                      </div>
                     ) : autoMsgId === m.id && !NOT_ACTIONS.includes(p.kind) ? (
                       <div className={styles.proposalWhy}>автопилот: в работе или в очереди…</div>
                     ) : (
@@ -677,12 +714,12 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
                         <button
                           type="button"
                           className={styles.primary}
-                          onClick={() => runProposal(m.id, i, p)}
-                          disabled={readOnly && v.edits}
+                          onClick={() => void runProposal(m.id, i, p)}
+                          disabled={busy}
                         >
                           {v.action}
                         </button>
-                        <button type="button" className={styles.secondary} onClick={() => closeProposal(m.id, i)}>
+                        <button type="button" className={styles.secondary} disabled={busy} onClick={() => closeProposal(m.id, i)}>
                           {v.keep ? "Скрыть" : "Отклонить"}
                         </button>
                       </div>
@@ -690,7 +727,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
                   </div>
                 );
               })}
-              {m.role === "assistant" && canUndo(m.id) && !(busy && autoMsgId === m.id) && (
+              {mode === "auto" && canUndo(m.id) && !busy && (
                 <button type="button" className={styles.undo} onClick={() => undoReply(m.id)}>
                   ↶ Отменить действия этого ответа
                 </button>
@@ -712,8 +749,12 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
               </div>
             ))}
             {/* Скрытый мастер шага автопилота — его этап. */}
-            {autoRun?.headless && <div className={styles.liveLine}>мастер шага: {autoRun.stage}</div>}
-            <div className={styles.thinking}>{autoRun?.headless ? "Работаю…" : "Думаю…"}</div>
+            {mode === "auto" && autoRun?.headless && <div className={styles.liveLine}>мастер шага: {autoRun.stage}</div>}
+            <div className={styles.thinking}>
+              {mode === "auto" && (confirmation || autoRun?.headless)
+                ? confirmation ? "Жду подтверждения…" : "Работаю…"
+                : "Думаю…"}
+            </div>
           </div>
         )}
       </div>
@@ -744,7 +785,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
                 void send(input);
               }
             }}
-            placeholder="Спросите о продукте или попросите достроить цепочку"
+            placeholder={mode === "auto" ? "Спросите о продукте или попросите достроить цепочку" : "Спросите о продукте или технологии"}
             rows={2}
             aria-label="Сообщение для ИИ"
           />
@@ -777,7 +818,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
           ) : (
             chatModel || config.provider
           )}{" "}
-          · {mode === "auto" ? "автопилот" : "с подтверждением"} · запросов к модели: в разговоре {conversationRequests},
+          · запросов к модели: в разговоре {conversationRequests},
           сегодня {today}
         </div>
       </form>

@@ -164,6 +164,8 @@ export type ChatEvent =
   | ChatDone
   | { type: "error"; error: string };
 
+export type ChatMode = "info" | "auto";
+
 export interface ChatRequest {
   message: string;
   history: { role: "user" | "assistant"; content: string }[];
@@ -171,12 +173,7 @@ export interface ChatRequest {
   provider?: string;
   model?: string;
   proposals?: ChatProposal["kind"][];
-  /**
-   * С подтверждением (по умолчанию) или автопилот: действия выполняет сайт
-   * сам и присылает итог сообщением с continuation. Старый сервер поля не
-   * знает — отвечает как с подтверждением.
-   */
-  mode?: "confirm" | "auto";
+  mode: ChatMode;
   continuation?: boolean;
 }
 
@@ -241,12 +238,17 @@ export async function streamChat(
   let done: ChatDone | null = null;
   let error: string | null = null;
   await readNdjson(res.body, (e) => {
-    if (e.type === "done") done = e;
-    else if (e.type === "error") error = e.error;
+    if (signal?.aborted || (req.mode !== "auto" && e.type === "proposal")) return;
+    if (e.type === "done") {
+      done = { ...e, proposals: req.mode === "auto" ? (e.proposals ?? []).filter(isKnownProposal) : [] };
+      onEvent(done);
+      return;
+    }
+    if (e.type === "error") error = e.error;
     onEvent(e);
   });
+  signal?.throwIfAborted();
   if (error) throw new Error(error);
   if (!done) throw new Error("ответ оборвался — попробуйте ещё раз");
-  const d: ChatDone = done;
-  return { ...d, proposals: (d.proposals ?? []).filter(isKnownProposal) };
+  return done;
 }
