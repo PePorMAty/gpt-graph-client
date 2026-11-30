@@ -40,6 +40,7 @@ export type AppStore = Store<RootState> & { dispatch: AppDispatch };
 export interface ProposalOutcome {
   ok: boolean;
   text: string;
+  needsEvidence?: boolean;
 }
 
 /**
@@ -361,6 +362,9 @@ async function runStep(
   const r = await startStepWizard(p.nodeId, p.label, p.direction, "add", signal);
   if (r.status === "preview") return { ok: true, text: `превью: ${what} — посмотрите и нажмите «Добавить шаг»` };
   if (r.status === "cancelled") return { ok: false, text: `${what} остановлен` };
+  if (r.status === "needs-evidence") {
+    return { ok: false, needsEvidence: true, text: `${what} не добавлен: ${r.error}` };
+  }
   if (r.status === "failed") return { ok: false, text: `${what} не построен: ${r.error ?? "ошибка"}` };
   // Раскладка шага на полотне идёт следом — новые узлы появляются не сразу.
   await sleep(1200);

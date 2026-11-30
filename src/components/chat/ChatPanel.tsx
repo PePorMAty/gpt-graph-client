@@ -54,7 +54,7 @@ import {
   saveConversation,
   type ChatMessage,
 } from "./chatStore";
-import { executeProposal, GRAPH_CHANGES, NOT_ACTIONS, UNDOABLE, type AppStore } from "./chatRunner";
+import { executeProposal, GRAPH_CHANGES, NOT_ACTIONS, UNDOABLE, type AppStore, type ProposalOutcome } from "./chatRunner";
 import { canUndo, forgetUndo, getUndoVersion, rememberBefore, subscribeUndo, takeBefore } from "./chatUndo";
 import { setGraphData } from "../../store/slices/gptSlice";
 import { pushHistory } from "../../store/slices/historySlice";
@@ -311,9 +311,11 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
     if (prev === key) return;
     loadedFor.current = key;
     const stored = loadConversation(key);
-    // Черновик сохранили: тот же граф (первый узел прежний) получил номер —
-    // разговор переезжает с ним, и ответ, который ещё идёт, не обрывается.
-    if (!stored.length && isUnsavedKey(prev) && prev === conversationKey(null, firstNodeId)) {
+    // Первый узел пустого черновика и сохранение черновика меняют ключ
+    // хранения того же разговора. Автопилот должен продолжить работу.
+    const firstProductAdded = !graphId && !!firstNodeId && prev === conversationKey(null, null);
+    const draftSaved = !!graphId && isUnsavedKey(prev) && prev === conversationKey(null, firstNodeId);
+    if (firstProductAdded || (draftSaved && !stored.length)) {
       saveConversation(key, messagesRef.current);
       saveConversation(prev, []);
       return;
@@ -322,7 +324,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
     stop();
     forgetUndo();
     setMessages(stored);
-  }, [key, firstNodeId, stop]);
+  }, [key, graphId, firstNodeId, stop]);
 
   useEffect(() => {
     saveConversation(loadedFor.current, messages);
@@ -441,12 +443,13 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
 
           // ── Автопилот: действия ответа — по очереди, итог — под карточкой ──
           const results: string[] = [];
+          let needsEvidence = false;
           setAutoMsgId(reply.id);
           const record = (i: number, outcome: { ok: boolean; text: string }) => {
             results.push(outcome.text);
             show(convo.map((m) => (m.id === reply.id ? { ...m, results: { ...m.results, [i]: outcome } } : m)));
           };
-          const run = (p: ChatProposal) =>
+          const run = (p: ChatProposal): Promise<ProposalOutcome> =>
             executeProposal(p, store, ctrl.signal).catch((e: unknown) => ({
               ok: false,
               text: `не вышло: ${e instanceof Error ? e.message : String(e)}`,
@@ -479,7 +482,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
               i = j;
               continue;
             }
-            let outcome: { ok: boolean; text: string };
+            let outcome: ProposalOutcome;
             // План и отчёт — не действия: план ждёт кнопки человека.
             if (NOT_ACTIONS.includes(p.kind)) {
               i++;
@@ -504,11 +507,15 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
             }
             if (stopped()) break;
             record(i, outcome);
+            if (outcome.needsEvidence) {
+              needsEvidence = true;
+              break;
+            }
             i++;
           }
           setAutoMsgId(null);
           const changed = done.proposals.some((p) => GRAPH_CHANGES.includes(p.kind));
-          if (!changed || !results.length || stopped()) break;
+          if (needsEvidence || !changed || !results.length || stopped()) break;
           if (round + 1 >= maxRounds) {
             show([
               ...convo,

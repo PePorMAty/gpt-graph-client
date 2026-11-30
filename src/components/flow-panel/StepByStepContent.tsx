@@ -193,11 +193,16 @@ export const StepByStepContent: FC<StepByStepContentProps> = ({
         : [],
     [stepAggregatedText, direction, stepLineage, productName],
   );
-  // «Достаточность данных» обобщения v4 — пометка «частично» в превью.
+  // Клиент показывает причину остановки до запроса на построение.
   const aggregateSufficiency = useMemo(
     () => stepSufficiency(stepAggregatedText ?? ""),
     [stepAggregatedText],
   );
+  const evidenceGap = aggregateSufficiency === "partial"
+    ? "источники подтверждают только часть шага. Дополните источники и обобщите заново."
+    : aggregateSufficiency === "unresolved"
+      ? "источники не подтверждают производственный шаг. Дополните источники и обобщите заново."
+      : null;
   const hasSteps = stepChainStepCount > 0;
   const buildNeedsSources = stepChainStatus === "needs-sources";
   const showPreview =
@@ -476,6 +481,10 @@ export const StepByStepContent: FC<StepByStepContentProps> = ({
       return;
     }
     if (stepAggregateError) return fail(`обобщение: ${readableReason(stepAggregateError)}`);
+    if (autoUntil !== "aggregate" && hasValidAggregate && !showSourcesStage && evidenceGap) {
+      finishAutoStep({ status: "needs-evidence", error: evidenceGap });
+      return;
+    }
     if (stepBuildError) return fail(`построение: ${readableReason(stepBuildError)}`);
     if (showPreview) {
       if (autoUntil === "preview") finishAutoStep({ status: "preview" });
@@ -1099,7 +1108,9 @@ export const StepByStepContent: FC<StepByStepContentProps> = ({
             </div>
           )}
 
-          {aggregateFoundNothing && (
+          {evidenceGap && <div className={styles.warningText}>{evidenceGap}</div>}
+
+          {aggregateFoundNothing && !evidenceGap && (
             <div className={styles.warningText}>
               {direction === "up"
                 ? `Обобщение не нашло в источниках, из чего получают «${productName}»: «Из чего производят» пусто. По такому тексту шаг не строим — сырьё пришлось бы придумывать. Вернитесь к источникам, доберите их через модель и обобщите заново — или впишите сырьё в текст выше.`
@@ -1149,7 +1160,8 @@ export const StepByStepContent: FC<StepByStepContentProps> = ({
                 buildLoading ||
                 isBuildPromptEmpty ||
                 stepBuiltFromAggregate ||
-                aggregateFoundNothing
+                aggregateFoundNothing ||
+                !!evidenceGap
               }
               className={`${wiz.primary} ${buildLoading ? wiz.primaryBusy : ""}`}
             >

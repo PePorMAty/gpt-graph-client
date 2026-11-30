@@ -23,7 +23,7 @@
 export type AutoStepUntil = "preview" | "add" | "sources" | "aggregate";
 
 export interface AutoStepResult {
-  status: "preview" | "added" | "sources" | "aggregate" | "failed" | "cancelled";
+  status: "preview" | "added" | "sources" | "aggregate" | "needs-evidence" | "failed" | "cancelled";
   error?: string;
   /** Найденные источники (until: «sources») — названия, первые. */
   sources?: string[];
