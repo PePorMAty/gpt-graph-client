@@ -44,13 +44,6 @@ export interface ProposalOutcome {
 }
 
 /**
- * Действия, после которых автопилот спрашивает модель, что дальше: граф
- * другой, или найдено то, от чего зависит следующий ход (источники,
- * альтернативы).
- */
-export const GRAPH_CHANGES: ChatProposal["kind"][] = ["step", "add", "rename", "merge", "delete", "sources", "alternatives", "import", "undo"];
-
-/**
  * Действия, которые меняют граф, — перед первым из них чат запоминает граф
  * (chatUndo.ts), чтобы их можно было отменить.
  */
@@ -365,7 +358,7 @@ async function runStep(
   if (r.status === "needs-evidence") {
     return { ok: false, needsEvidence: true, text: `${what} не добавлен: ${r.error}` };
   }
-  if (r.status === "failed") return { ok: false, text: `${what} не построен: ${r.error ?? "ошибка"}` };
+  if (r.status !== "added") return { ok: false, text: `${what} не построен: ${r.error ?? "мастер не добавил преобразование"}` };
   // Раскладка шага на полотне идёт следом — новые узлы появляются не сразу.
   await sleep(1200);
   const added = store.getState().graph.data.nodes.filter((n) => !before.has(n.id));

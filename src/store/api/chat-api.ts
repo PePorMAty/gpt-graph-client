@@ -175,6 +175,7 @@ export interface ChatRequest {
   proposals?: ChatProposal["kind"][];
   mode: ChatMode;
   continuation?: boolean;
+  originalTask?: string;
 }
 
 /** Сервер старее клиента: чата у него ещё нет (404). */

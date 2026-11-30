@@ -54,7 +54,7 @@ import {
   saveConversation,
   type ChatMessage,
 } from "./chatStore";
-import { executeProposal, GRAPH_CHANGES, NOT_ACTIONS, UNDOABLE, type AppStore, type ProposalOutcome } from "./chatRunner";
+import { executeProposal, NOT_ACTIONS, UNDOABLE, type AppStore, type ProposalOutcome } from "./chatRunner";
 import { canUndo, forgetUndo, getUndoVersion, rememberBefore, subscribeUndo, takeBefore } from "./chatUndo";
 import { setGraphData } from "../../store/slices/gptSlice";
 import { pushHistory } from "../../store/slices/historySlice";
@@ -361,6 +361,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
       let convo = messagesRef.current;
       let ask: ChatMessage = { id: newId(), role: "user", content: message };
       let steps = 0;
+      const descriptions = new Set<string>();
       const show = (next: ChatMessage[]) => {
         convo = next;
         if (generation.current === gen) setMessages(next);
@@ -406,7 +407,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
                 graph,
                 proposals: runMode === "auto" ? CHAT_PROPOSAL_KINDS : [],
                 mode: runMode,
-                ...(ask.auto ? { continuation: true } : {}),
+                ...(ask.auto ? { continuation: true, originalTask: message } : {}),
                 ...(config.provider ? { provider: config.provider } : {}),
                 ...(chatModel ? { model: chatModel } : {}),
               },
@@ -444,16 +445,26 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
           // ── Автопилот: действия ответа — по очереди, итог — под карточкой ──
           const results: string[] = [];
           let needsEvidence = false;
+          let attemptedAction = false;
           setAutoMsgId(reply.id);
           const record = (i: number, outcome: { ok: boolean; text: string }) => {
             results.push(outcome.text);
             show(convo.map((m) => (m.id === reply.id ? { ...m, results: { ...m.results, [i]: outcome } } : m)));
           };
-          const run = (p: ChatProposal): Promise<ProposalOutcome> =>
-            executeProposal(p, store, ctrl.signal).catch((e: unknown) => ({
-              ok: false,
-              text: `не вышло: ${e instanceof Error ? e.message : String(e)}`,
-            }));
+          const run = async (p: ChatProposal): Promise<ProposalOutcome> => {
+            const key = p.kind === "describe" || p.kind === "fillcard" ? `${p.kind}:${p.nodeId}` : null;
+            if (key && descriptions.has(key)) {
+              return { ok: false, text: "повтор пропущен: этот вид описания уже запрашивался в текущем поручении" };
+            }
+            if (key) descriptions.add(key);
+            attemptedAction = true;
+            if (UNDOABLE.includes(p.kind)) rememberBefore(reply.id, store.getState().graph.data);
+            try {
+              return await executeProposal(p, store, ctrl.signal);
+            } catch (e) {
+              return { ok: false, text: `не вышло: ${e instanceof Error ? e.message : String(e)}` };
+            }
+          };
           const list = done.proposals;
           for (let i = 0; i < list.length; ) {
             if (stopped()) break;
@@ -462,7 +473,6 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
             // сразу: каждая — запрос к модели на десятки секунд, по одной 25
             // узлов заполнялись бы четверть часа.
             if (p.kind === "fillcard") {
-              rememberBefore(reply.id, store.getState().graph.data);
               let j = i;
               while (j < list.length && list[j].kind === "fillcard") j++;
               const queue = list.slice(i, j).map((x, k) => [i + k, x] as const);
@@ -497,7 +507,6 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
                 continue;
               }
             }
-            if (UNDOABLE.includes(p.kind)) rememberBefore(reply.id, store.getState().graph.data);
             if (p.kind === "step" && steps >= maxSteps) {
               outcome = { ok: false, text: `шаг от ${q(p.label)} пропущен: на одно сообщение не больше ${maxSteps} шагов` };
             } else {
@@ -507,15 +516,11 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
             }
             if (stopped()) break;
             record(i, outcome);
-            if (outcome.needsEvidence) {
-              needsEvidence = true;
-              break;
-            }
+            if (outcome.needsEvidence) needsEvidence = true;
             i++;
           }
           setAutoMsgId(null);
-          const changed = done.proposals.some((p) => GRAPH_CHANGES.includes(p.kind));
-          if (needsEvidence || !changed || !results.length || stopped()) break;
+          if (needsEvidence || !attemptedAction || !results.length || stopped()) break;
           if (round + 1 >= maxRounds) {
             show([
               ...convo,
