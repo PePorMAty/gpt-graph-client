@@ -46,6 +46,7 @@ import {
   historyFor,
   isUnsavedKey,
   loadChatMode,
+  isChatAutopilotEnabled,
   loadChatModel,
   loadConversation,
   requestsToday,
@@ -250,7 +251,8 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
   });
   // Автопилот всё делает сам — на графе только для чтения его нет.
   const [chosenMode, setChosenMode] = useState<ChatMode>(loadChatMode);
-  const mode: ChatMode = readOnly ? "info" : chosenMode;
+  const showAutopilot = isChatAutopilotEnabled();
+  const mode: ChatMode = readOnly || !showAutopilot ? "info" : chosenMode;
   const { config } = useAiConfig();
   // Модель чата — своя (chatStore.DEFAULT_CHAT_MODEL): провайдер общий с
   // построением шагов, модель выбирается здесь, под полем ввода.
@@ -287,7 +289,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
     abortRef.current?.abort();
   }, []);
   const chooseMode = (next: ChatMode) => {
-    if (next === mode || readOnly) return;
+    if (next === mode || readOnly || !showAutopilot) return;
     stop();
     setLive([]);
     setChosenMode(next);
@@ -627,27 +629,29 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
         </button>
       </header>
 
-      <div className={styles.modes} role="group" aria-label="Режим чата">
-        <button
-          type="button"
-          className={`${styles.mode} ${mode === "info" ? styles.modeOn : ""}`}
-          aria-pressed={mode === "info"}
-          onClick={() => chooseMode("info")}
-          data-tooltip="Ответы о продуктах и технологиях со ссылками на источники"
-        >
-          Информационный
-        </button>
-        <button
-          type="button"
-          className={`${styles.mode} ${mode === "auto" ? styles.modeOn : ""}`}
-          aria-pressed={mode === "auto"}
-          onClick={() => chooseMode("auto")}
-          disabled={readOnly}
-          data-tooltip={readOnly ? "Граф только для чтения" : "ИИ сам строит шаги и правит граф, пока не выполнит задачу"}
-        >
-          Автопилот
-        </button>
-      </div>
+      {showAutopilot && (
+        <div className={styles.modes} role="group" aria-label="Режим чата">
+          <button
+            type="button"
+            className={`${styles.mode} ${mode === "info" ? styles.modeOn : ""}`}
+            aria-pressed={mode === "info"}
+            onClick={() => chooseMode("info")}
+            data-tooltip="Ответы о продуктах и технологиях со ссылками на источники"
+          >
+            Информационный
+          </button>
+          <button
+            type="button"
+            className={`${styles.mode} ${mode === "auto" ? styles.modeOn : ""}`}
+            aria-pressed={mode === "auto"}
+            onClick={() => chooseMode("auto")}
+            disabled={readOnly}
+            data-tooltip={readOnly ? "Граф только для чтения" : "ИИ сам строит шаги и правит граф, пока не выполнит задачу"}
+          >
+            Автопилот
+          </button>
+        </div>
+      )}
 
       <div className={styles.list} ref={listRef}>
         {!visibleMessages.length && !busy && (

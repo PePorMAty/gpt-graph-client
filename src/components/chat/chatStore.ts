@@ -111,12 +111,15 @@ function actionsNote(m: ChatMessage): string {
 
 const MODE_KEY = "chat:mode";
 
+// Временно скрыт на сайте. VITE_CHAT_AUTOPILOT=true возвращает переключатель.
+export const isChatAutopilotEnabled = () => import.meta.env.VITE_CHAT_AUTOPILOT === "true";
+
 /** Режим, выбранный последним: информационный, пока автопилот не включали. */
 export function loadChatMode(): ChatMode {
   try {
     const stored = localStorage.getItem(MODE_KEY);
     if (stored === "confirm") saveChatMode("info");
-    return stored === "auto" ? "auto" : "info";
+    return stored === "auto" && isChatAutopilotEnabled() ? "auto" : "info";
   } catch {
     return "info";
   }

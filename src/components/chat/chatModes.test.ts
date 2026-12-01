@@ -2,14 +2,26 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { historyFor, loadChatMode } from "./chatStore";
 import { streamChat, type ChatRequest } from "../../store/api/chat-api";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 describe("режимы чата", () => {
   it.each([[null, "info"], ["confirm", "info"], ["unexpected", "info"], ["auto", "auto"]])(
     "читает сохранённый режим %s как %s", (stored, mode) => {
+      vi.stubEnv("VITE_CHAT_AUTOPILOT", "true");
       vi.stubGlobal("localStorage", { getItem: () => stored, setItem: vi.fn() });
       expect(loadChatMode()).toBe(mode);
     },
   );
+
+  it("открывает информационный режим при скрытом автопилоте и сохраняет прежний выбор", () => {
+    vi.stubEnv("VITE_CHAT_AUTOPILOT", "");
+    const setItem = vi.fn();
+    vi.stubGlobal("localStorage", { getItem: () => "auto", setItem });
+    expect(loadChatMode()).toBe("info");
+    expect(setItem).not.toHaveBeenCalled();
+  });
 
   it("передаёт в информационную историю текст и ссылки без команд автопилота", () => {
     expect(historyFor([
