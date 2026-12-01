@@ -1505,13 +1505,24 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
       toNode(id);
     };
     const onShow = (e: Event) => {
-      const ids = ((e as CustomEvent<{ ids?: string[] }>).detail?.ids ?? []).filter((id) =>
-        nodesRef.current.some((n) => n.id === id),
-      );
-      if (!ids.length) return;
-      if (focusStateRef.current) toNode(ids[0]);
-      else requestAnimationFrame(() => fitView({ nodes: ids.map((id) => ({ id })), padding: 0.35, maxZoom: 1.2, duration: 500 }));
-      setHighlightedId(ids[0]);
+      const { ids: requested = [], stepDirection } =
+        (e as CustomEvent<{ ids?: string[]; stepDirection?: BuildDirection }>).detail ?? {};
+      const ids = [...new Set(requested)];
+      // Redux уже применил шаг, но React Flow получит новые узлы при рендере.
+      const visibleIds = stepDirection ? ids : ids.filter((id) => nodesRef.current.some((n) => n.id === id));
+      if (!visibleIds.length) return;
+      if (focusStateRef.current) {
+        if (stepDirection) {
+          setFocusScope((scope) => scope === (stepDirection === "up" ? "chain-down" : "chain-up") ? "steps" : scope);
+          setFocusDepth((depth) => Math.max(1, depth));
+          focusOnNode(visibleIds[0]);
+        } else {
+          toNode(visibleIds[0]);
+        }
+      } else {
+        requestAnimationFrame(() => fitView({ nodes: visibleIds.map((id) => ({ id })), padding: 0.35, maxZoom: 1.2, duration: 500 }));
+      }
+      setHighlightedId(visibleIds[0]);
       setTimeout(() => setHighlightedId(null), 3000);
     };
     const onCodes = (e: Event) => {

@@ -67,8 +67,8 @@ export function takePendingCard(nodeId: string): CardRequest | null {
 }
 
 /** Показать узлы на полотне: камера к ним, первый подсвечен. */
-export function showNodes(ids: string[]): void {
-  if (ids.length) window.dispatchEvent(new CustomEvent(CHAT_SHOW_NODES, { detail: { ids } }));
+export function showNodes(ids: string[], stepDirection?: "up" | "down"): void {
+  if (ids.length) window.dispatchEvent(new CustomEvent(CHAT_SHOW_NODES, { detail: { ids, stepDirection } }));
 }
 
 /**

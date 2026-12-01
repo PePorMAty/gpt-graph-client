@@ -351,7 +351,8 @@ async function runStep(
 ): Promise<ProposalOutcome> {
   if (!exists(p.nodeId)) return { ok: false, text: `узла ${q(p.label)} уже нет на графе` };
   const what = `шаг ${DIR[p.direction]} от ${q(p.label)}`;
-  const before = new Set(store.getState().graph.data.nodes.map((n) => n.id));
+  const sessionKey = `step::${p.nodeId}::${p.direction}`;
+  const previousStep = store.getState().graph.stepChainSessions[sessionKey]?.steps.at(-1);
   const r = await startStepWizard(p.nodeId, p.label, p.direction, "add", signal);
   if (r.status === "preview") return { ok: true, text: `превью: ${what} — посмотрите и нажмите «Добавить шаг»` };
   if (r.status === "cancelled") return { ok: false, text: `${what} остановлен` };
@@ -359,20 +360,35 @@ async function runStep(
     return { ok: false, needsEvidence: true, text: `${what} не добавлен: ${r.error}` };
   }
   if (r.status !== "added") return { ok: false, text: `${what} не построен: ${r.error ?? "мастер не добавил преобразование"}` };
-  // Раскладка шага на полотне идёт следом — новые узлы появляются не сразу.
-  await sleep(1200);
-  const added = store.getState().graph.data.nodes.filter((n) => !before.has(n.id));
-  const label = (n: (typeof added)[number]) => q(String(n.data?.label ?? ""));
-  const alt = (n: (typeof added)[number]) => n.data?.chainVariant === "alt";
-  const transformations = added.filter((n) => n.type === "transformation" && !alt(n)).map(label);
-  const products = added.filter((n) => n.type === "product" && !alt(n)).map(label);
-  const alternatives = added.filter(alt).map(label);
+  signal.throwIfAborted();
+  const graph = store.getState().graph;
+  const step = graph.stepChainSessions[sessionKey]?.steps.at(-1);
+  const transformation = graph.data.nodes.find(
+    (node) => node.type === "transformation" && node.id === step?.transformationNodeId,
+  );
+  if (!step || step === previousStep || step.fromProductNodeId !== p.nodeId || !transformation) {
+    return { ok: false, text: `${what} не добавлен: на графе не появилось нового преобразования или связей` };
+  }
+
+  const connectedIds = new Set<string>();
+  for (const edge of graph.data.edges) {
+    if (edge.source === transformation.id) connectedIds.add(edge.target);
+    if (edge.target === transformation.id) connectedIds.add(edge.source);
+  }
+  const products = graph.data.nodes.filter((node) => node.type === "product" && connectedIds.has(node.id));
+  const otherProducts = products.filter((node) => node.id !== p.nodeId);
+  if (!connectedIds.has(p.nodeId) || !otherProducts.length) {
+    return { ok: false, text: `${what} не добавлен: преобразование не связано с исходным и следующим продуктами` };
+  }
+
+  showNodes([p.nodeId, transformation.id, ...otherProducts.map((node) => node.id)], p.direction);
+  const newIds = new Set(step.newProductNodeIds);
+  const newProducts = products.filter((node) => newIds.has(node.id)).map((node) => q(String(node.data?.label ?? "")));
   const parts = [
-    transformations.length ? `преобразование ${transformations.join(", ")}` : "",
-    products.length ? `новые продукты ${products.join(", ")}` : "",
-    alternatives.length ? `альтернативы ${alternatives.join(", ")}` : "",
+    `преобразование ${q(String(transformation.data?.label ?? ""))}`,
+    newProducts.length ? `новые продукты ${newProducts.join(", ")}` : "",
   ].filter(Boolean);
-  const result = parts.length ? `${what} добавлен — ${parts.join("; ")}` : `${what} добавлен, новых узлов нет (продукты уже были на графе)`;
+  const result = `${what} добавлен — ${parts.join("; ")}`;
   return { ok: true, text: r.partial ? `${result}. Состав шага подтверждён частично.` : result };
 }
 
