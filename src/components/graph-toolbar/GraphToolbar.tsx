@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 
 import type { FocusScope } from "../../utils/focusSubgraph";
 import { useDismiss } from "../../hooks/useDismiss";
@@ -70,6 +70,8 @@ export const GraphToolbar = ({
   onToggleAlternatives,
   readOnly = false,
 }: GraphToolbarProps) => {
+  const [expanded, setExpanded] = useState(true);
+  const controlsId = useId();
   const [focusMenuOpen, setFocusMenuOpen] = useState(false);
   const focusRef = useRef<HTMLDivElement>(null);
   const closeFocusMenu = useCallback(() => setFocusMenuOpen(false), []);
@@ -77,130 +79,148 @@ export const GraphToolbar = ({
 
   return (
     <div className={styles.bar}>
-      {!readOnly && <GraphNameMenu name={graphName} />}
-
-      {/* В фокус-режиме окрестность строит своя проекция — «только продукты»
-          там неприменимо, поэтому кнопку убираем совсем. */}
-      {!focusOn && (
-        <button
-          type="button"
-          className={`${styles.chip} ${productsOnly ? styles.chipActive : ""}`}
-          onClick={onToggleProductsOnly}
-          aria-pressed={productsOnly}
-          title="Скрыть преобразования и соединить продукты напрямую"
-        >
-          <FilterIcon size={16} className={styles.chipIcon} />
-          Только продукты
-        </button>
-      )}
-
-      {/* Фокус-режим: сама кнопка включает режим, стрелка открывает
-          настройки охвата — раньше они жили в плашке поверх полотна. */}
-      {!readOnly && (
-        <div className={styles.focusGroup} ref={focusRef}>
-          <button
-            type="button"
-            className={`${styles.chip} ${styles.chipSplit} ${
-              focusOn ? styles.chipActive : ""
-            }`}
-            onClick={onToggleFocus}
-            aria-pressed={focusOn}
-            title="Показать только окрестность выбранного узла"
-          >
-            <FocusIcon size={16} className={styles.chipIcon} />
-            Фокус
-          </button>
-          <button
-            type="button"
-            className={`${styles.chipCaret} ${focusOn ? styles.chipActive : ""} ${
-              focusMenuOpen ? styles.chipCaretOpen : ""
-            }`}
-            onClick={() => setFocusMenuOpen((v) => !v)}
-            aria-label="Настройки фокус-режима"
-            aria-expanded={focusMenuOpen}
-          >
-            <ChevronDownIcon size={14} />
-          </button>
-
-          {focusMenuOpen && (
-            <div className={styles.focusMenu}>
-              <div className={styles.focusMenuHead}>Что показывать вокруг узла</div>
-              {SCOPE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  className={`${styles.focusOption} ${
-                    focusScope === opt.value ? styles.focusOptionActive : ""
-                  }`}
-                  onClick={() => onFocusScopeChange(opt.value)}
-                >
-                  <span className={styles.focusOptionLabel}>{opt.label}</span>
-                  <span className={styles.focusOptionHint}>{opt.hint}</span>
-                </button>
-              ))}
-
-              {focusScope === "steps" && (
-                <div className={styles.depthRow}>
-                  <span className={styles.depthLabel}>Глубина</span>
-                  <div className={styles.depthButtons}>
-                    {DEPTH_OPTIONS.map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        className={`${styles.depthButton} ${
-                          d === focusDepth ? styles.depthButtonActive : ""
-                        }`}
-                        onClick={() => onFocusDepthChange(d)}
-                        aria-pressed={d === focusDepth}
-                      >
-                        {d}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
       <button
         type="button"
-        className={`${styles.chip} ${industryData ? styles.chipActive : ""}`}
-        onClick={onToggleIndustryData}
-        aria-pressed={industryData}
-        title="Показать на продуктах данные ГИСП: число найденных производителей"
+        className={`${styles.chip} ${styles.collapse}`}
+        aria-expanded={expanded}
+        aria-controls={controlsId}
+        onClick={() => {
+          setExpanded(!expanded);
+          if (expanded) closeFocusMenu();
+        }}
       >
-        <IndustryDataIcon size={16} className={styles.chipIcon} />
-        Промышленные данные
-        <span
-          className={`${styles.switch} ${industryData ? styles.switchOn : ""}`}
-          aria-hidden
-        >
-          <span className={styles.switchKnob} />
-        </span>
+        Настройки графа
+        <ChevronDownIcon size={14} className={expanded ? styles.expandedArrow : undefined} />
       </button>
+      <div id={controlsId} className={styles.controls} hidden={!expanded}>
+        {expanded && (
+          <>
+            {!readOnly && <GraphNameMenu name={graphName} />}
 
-      {/* В фокус-режиме альтернатив нет: окрестность — сама цепочка. */}
-      {!focusOn && (
-        <button
-          type="button"
-          className={`${styles.chip} ${alternatives ? styles.chipActive : ""}`}
-          onClick={onToggleAlternatives}
-          aria-pressed={alternatives}
-          title="Показать альтернативные пути получения продуктов"
-        >
-          <BranchIcon size={16} className={styles.chipIcon} />
-          Альтернативы
-          <span
-            className={`${styles.switch} ${alternatives ? styles.switchOn : ""}`}
-            aria-hidden
-          >
-            <span className={styles.switchKnob} />
-          </span>
-        </button>
-      )}
+            {/* В фокус-режиме окрестность строит своя проекция — «только продукты»
+                там неприменимо, поэтому кнопку убираем совсем. */}
+            {!focusOn && (
+              <button
+                type="button"
+                className={`${styles.chip} ${productsOnly ? styles.chipActive : ""}`}
+                onClick={onToggleProductsOnly}
+                aria-pressed={productsOnly}
+                title="Скрыть преобразования и соединить продукты напрямую"
+              >
+                <FilterIcon size={16} className={styles.chipIcon} />
+                Только продукты
+              </button>
+            )}
 
+            {/* Фокус-режим: сама кнопка включает режим, стрелка открывает
+                настройки охвата — раньше они жили в плашке поверх полотна. */}
+            {!readOnly && (
+              <div className={styles.focusGroup} ref={focusRef}>
+                <button
+                  type="button"
+                  className={`${styles.chip} ${styles.chipSplit} ${
+                    focusOn ? styles.chipActive : ""
+                  }`}
+                  onClick={onToggleFocus}
+                  aria-pressed={focusOn}
+                  title="Показать только окрестность выбранного узла"
+                >
+                  <FocusIcon size={16} className={styles.chipIcon} />
+                  Фокус
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.chipCaret} ${focusOn ? styles.chipActive : ""} ${
+                    focusMenuOpen ? styles.chipCaretOpen : ""
+                  }`}
+                  onClick={() => setFocusMenuOpen((v) => !v)}
+                  aria-label="Настройки фокус-режима"
+                  aria-expanded={focusMenuOpen}
+                >
+                  <ChevronDownIcon size={14} />
+                </button>
+
+                {focusMenuOpen && (
+                  <div className={styles.focusMenu}>
+                    <div className={styles.focusMenuHead}>Что показывать вокруг узла</div>
+                    {SCOPE_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`${styles.focusOption} ${
+                          focusScope === opt.value ? styles.focusOptionActive : ""
+                        }`}
+                        onClick={() => onFocusScopeChange(opt.value)}
+                      >
+                        <span className={styles.focusOptionLabel}>{opt.label}</span>
+                        <span className={styles.focusOptionHint}>{opt.hint}</span>
+                      </button>
+                    ))}
+
+                    {focusScope === "steps" && (
+                      <div className={styles.depthRow}>
+                        <span className={styles.depthLabel}>Глубина</span>
+                        <div className={styles.depthButtons}>
+                          {DEPTH_OPTIONS.map((d) => (
+                            <button
+                              key={d}
+                              type="button"
+                              className={`${styles.depthButton} ${
+                                d === focusDepth ? styles.depthButtonActive : ""
+                              }`}
+                              onClick={() => onFocusDepthChange(d)}
+                              aria-pressed={d === focusDepth}
+                            >
+                              {d}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              className={`${styles.chip} ${industryData ? styles.chipActive : ""}`}
+              onClick={onToggleIndustryData}
+              aria-pressed={industryData}
+              title="Показать на продуктах данные ГИСП: число найденных производителей"
+            >
+              <IndustryDataIcon size={16} className={styles.chipIcon} />
+              Промышленные данные
+              <span
+                className={`${styles.switch} ${industryData ? styles.switchOn : ""}`}
+                aria-hidden
+              >
+                <span className={styles.switchKnob} />
+              </span>
+            </button>
+
+            {/* В фокус-режиме альтернатив нет: окрестность — сама цепочка. */}
+            {!focusOn && (
+              <button
+                type="button"
+                className={`${styles.chip} ${alternatives ? styles.chipActive : ""}`}
+                onClick={onToggleAlternatives}
+                aria-pressed={alternatives}
+                title="Показать альтернативные пути получения продуктов"
+              >
+                <BranchIcon size={16} className={styles.chipIcon} />
+                Альтернативы
+                <span
+                  className={`${styles.switch} ${alternatives ? styles.switchOn : ""}`}
+                  aria-hidden
+                >
+                  <span className={styles.switchKnob} />
+                </span>
+              </button>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 };

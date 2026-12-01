@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { historyFor, loadChatMode } from "./chatStore";
+import { historyFor, informationalReply, loadChatMode, messagesForMode, type ChatMessage } from "./chatStore";
 import { streamChat, type ChatRequest } from "../../store/api/chat-api";
 
 afterEach(() => {
@@ -23,11 +23,23 @@ describe("режимы чата", () => {
     expect(setItem).not.toHaveBeenCalled();
   });
 
-  it("передаёт в информационную историю текст и ссылки без команд автопилота", () => {
-    expect(historyFor([
-      { id: "1", role: "assistant", content: "См. [ИТС](https://example.org)", proposals: [{ kind: "layout" }] },
+  it("отделяет результаты автопилота и старые имитации действий от справочной истории", () => {
+    const reference = { id: "1", role: "assistant", content: "См. [ИТС](https://example.org)" } as const;
+    const messages: ChatMessage[] = [
+      reference,
       { id: "2", role: "user", auto: true, content: "Автопилот: продолжай" },
-    ], "info")).toEqual([{ role: "assistant", content: "См. [ИТС](https://example.org)" }]);
+      { id: "3", role: "assistant", content: "Готово", proposals: [{ kind: "layout" }] },
+      { id: "4", role: "assistant", content: "Строю шаг.\n\n(действия этого ответа: step — выполнено)" },
+      { id: "5", role: "assistant", mode: "auto", content: "Итог переписки." },
+    ];
+    expect(messagesForMode(messages, "info")).toEqual([reference]);
+    expect(historyFor(messages, "info")).toEqual([{ role: "assistant", content: reference.content }]);
+    expect(messagesForMode(messages, "auto")).toEqual(messages);
+  });
+
+  it("заменяет имитацию действия в новом ответе старого API", () => {
+    expect(informationalReply("Строю шаг вверх от аммиака.")).toMatch(/Информационный чат не меняет граф/);
+    expect(informationalReply("Аммиак получают из азота и водорода.")).toBe("Аммиак получают из азота и водорода.");
   });
 
   it("в информационном режиме игнорирует действия старого сервера в потоке и ответе", async () => {

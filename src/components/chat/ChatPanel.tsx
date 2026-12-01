@@ -44,6 +44,8 @@ import {
   addRequestsToday,
   conversationKey,
   historyFor,
+  informationalReply,
+  messagesForMode,
   isUnsavedKey,
   loadChatMode,
   isChatAutopilotEnabled,
@@ -419,10 +421,12 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
               ctrl.signal,
             );
             addRequestsToday(done.usage.requests);
+            const content = done.reply || "Модель ничего не ответила — спросите иначе.";
             reply = {
               id: newId(),
               role: "assistant",
-              content: done.reply || "Модель ничего не ответила — спросите иначе.",
+              mode: runMode,
+              content: runMode === "info" ? informationalReply(content) : content,
               tools: done.tools.map((t) => t.summary),
               proposals: done.proposals,
               requests: done.usage.requests,
@@ -602,7 +606,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
   };
 
   const conversationRequests = messages.reduce((n, m) => n + (m.requests ?? 0), 0);
-  const visibleMessages = mode === "auto" ? messages : messages.filter((m) => !m.auto);
+  const visibleMessages = messagesForMode(messages, mode);
 
   return (
     <aside className={styles.panel} aria-label="Чат с ИИ">
@@ -657,8 +661,8 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
         {!visibleMessages.length && !busy && (
           <div className={styles.empty}>
             <p>
-              Спросите о продуктах и технологиях — ИИ посмотрит базу справочников ИТС, графы библиотеки
-              и этот граф и ответит со ссылками.
+              Спросите о продуктах и технологиях — ИИ посмотрит открытый граф и справочники ИТС
+              и ответит со ссылками.
             </p>
             <p className={styles.hint}>
               {mode === "auto"

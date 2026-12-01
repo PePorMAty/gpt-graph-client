@@ -12,6 +12,7 @@ export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  mode?: ChatMode;
   /** Что модель смотрела — строки для человека. */
   tools?: string[];
   proposals?: ChatProposal[];
@@ -77,10 +78,33 @@ export function saveConversation(key: string, messages: ChatMessage[]): void {
   }
 }
 
+const actionNotePattern = /(?:^|\n)\s*\(действия этого ответа:/iu;
+const stepProgressPattern = /^(?:[*_]+)?\s*(?:я\s+)?(?:строю|достраиваю|построил[а]?|запускаю|запустил[а]?)\s+(?:построение\s+)?шаг/iu;
+
+// Старые сохранённые ответы могут содержать служебную пометку или текст
+// об изменении графа, даже если у них ещё нет метки режима.
+function isActionNarration(content: string): boolean {
+  return actionNotePattern.test(content) || stepProgressPattern.test(content.trim());
+}
+
+export function messagesForMode(messages: ChatMessage[], mode: ChatMode): ChatMessage[] {
+  return mode === "auto" ? messages : messages.filter((message) =>
+    !message.auto && (message.role === "user" ||
+      (message.mode !== "auto" && !message.proposals?.length && !message.results &&
+        !isActionNarration(message.content))),
+  );
+}
+
+export function informationalReply(content: string): string {
+  return isActionNarration(content)
+    ? "Информационный чат не меняет граф. Могу объяснить, как построить шаг вручную."
+    : content;
+}
+
 /** Реплики для модели: только текст, без ошибок, последние HISTORY_TURNS. */
 export function historyFor(messages: ChatMessage[], mode: ChatMode): { role: "user" | "assistant"; content: string }[] {
-  return messages
-    .filter((m) => !m.error && (mode === "auto" || !m.auto) && m.content.trim())
+  return messagesForMode(messages, mode)
+    .filter((m) => !m.error && m.content.trim())
     .slice(-HISTORY_TURNS)
     .map((m) => ({ role: m.role, content: mode === "auto" ? m.content + actionsNote(m) : m.content }));
 }
