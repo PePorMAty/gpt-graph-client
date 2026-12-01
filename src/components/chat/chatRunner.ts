@@ -372,7 +372,8 @@ async function runStep(
     products.length ? `новые продукты ${products.join(", ")}` : "",
     alternatives.length ? `альтернативы ${alternatives.join(", ")}` : "",
   ].filter(Boolean);
-  return { ok: true, text: parts.length ? `${what} добавлен — ${parts.join("; ")}` : `${what} добавлен, новых узлов нет (продукты уже были на графе)` };
+  const result = parts.length ? `${what} добавлен — ${parts.join("; ")}` : `${what} добавлен, новых узлов нет (продукты уже были на графе)`;
+  return { ok: true, text: r.partial ? `${result}. Состав шага подтверждён частично.` : result };
 }
 
 /**

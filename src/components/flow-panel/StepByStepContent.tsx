@@ -198,11 +198,9 @@ export const StepByStepContent: FC<StepByStepContentProps> = ({
     () => stepSufficiency(stepAggregatedText ?? ""),
     [stepAggregatedText],
   );
-  const evidenceGap = aggregateSufficiency === "partial"
-    ? "источники подтверждают только часть шага. Дополните источники и обобщите заново."
-    : aggregateSufficiency === "unresolved"
-      ? "источники не подтверждают производственный шаг. Дополните источники и обобщите заново."
-      : null;
+  const evidenceGap = aggregateSufficiency === "unresolved"
+    ? "источники не подтверждают производственный шаг. Дополните источники и обобщите заново."
+    : null;
   const hasSteps = stepChainStepCount > 0;
   const buildNeedsSources = stepChainStatus === "needs-sources";
   const showPreview =
@@ -1109,6 +1107,11 @@ export const StepByStepContent: FC<StepByStepContentProps> = ({
           )}
 
           {evidenceGap && <div className={styles.warningText}>{evidenceGap}</div>}
+          {aggregateSufficiency === "partial" && !aggregateFoundNothing && (
+            <div className={styles.warningText}>
+              Состав шага подтверждён частично. На граф попадут продукты, перечисленные в обобщении.
+            </div>
+          )}
 
           {aggregateFoundNothing && !evidenceGap && (
             <div className={styles.warningText}>
@@ -1254,7 +1257,9 @@ export const StepByStepContent: FC<StepByStepContentProps> = ({
           autoAccept={autoUntil === "add"}
           onAccept={(filteredStep) => {
             onAcceptStep?.(undefined, filteredStep);
-            if (autoUntil && autoStepActive()) finishAutoStep({ status: "added" });
+            if (autoUntil && autoStepActive()) {
+              finishAutoStep({ status: "added", partial: aggregateSufficiency === "partial" });
+            }
           }}
           // Перестроение тем же путём, что и «Построить шаг»: с текущим
           // промптом и выбранными провайдером/моделью.
