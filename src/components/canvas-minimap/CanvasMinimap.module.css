@@ -3,7 +3,7 @@
 .dock {
   position: absolute;
   left: var(--s-4);
-  bottom: var(--s-4);
+  bottom: 0;
   z-index: var(--z-canvas-ui);
   display: flex;
   flex-direction: column;
@@ -14,15 +14,15 @@
 .collapse {
   display: inline-flex;
   align-items: center;
-  gap: var(--s-2);
-  height: calc(28 * var(--u));
-  padding: 0 var(--s-3);
+  justify-content: center;
+  width: 36px;
+  height: 28px;
+  padding: 0;
   background: var(--c-surface);
   border: 1px solid var(--c-border);
-  border-radius: var(--r-pill);
+  border-bottom: 0;
+  border-radius: var(--r-sm) var(--r-sm) 0 0;
   color: var(--c-text-soft);
-  font: inherit;
-  font-size: var(--fs-sm);
   box-shadow: var(--sh-xs);
   cursor: pointer;
 }

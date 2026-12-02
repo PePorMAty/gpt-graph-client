@@ -84,13 +84,14 @@ export const GraphToolbar = ({
         className={`${styles.chip} ${styles.collapse}`}
         aria-expanded={expanded}
         aria-controls={controlsId}
+        aria-label="Настройки графа"
+        title={expanded ? "Свернуть настройки графа" : "Показать настройки графа"}
         onClick={() => {
           setExpanded(!expanded);
           if (expanded) closeFocusMenu();
         }}
       >
-        Настройки графа
-        <ChevronDownIcon size={14} className={expanded ? styles.expandedArrow : undefined} />
+        <ChevronDownIcon size={16} className={expanded ? styles.expandedArrow : undefined} />
       </button>
       <div id={controlsId} className={styles.controls} hidden={!expanded}>
         {expanded && (

@@ -240,17 +240,6 @@ export const CanvasMinimap = ({ nodes }: CanvasMinimapProps) => {
 
   return (
     <div className={styles.dock}>
-      <button
-        type="button"
-        className={styles.collapse}
-        aria-expanded={expanded}
-        aria-controls={mapId}
-        onClick={() => setExpanded(!expanded)}
-        title={expanded ? "Свернуть карту графа" : "Показать карту графа"}
-      >
-        Карта графа
-        {expanded ? <ChevronDownIcon size={14} /> : <ChevronUpIcon size={14} />}
-      </button>
       <div id={mapId} className={styles.panel} ref={panelRef} hidden={!expanded}>
         <svg
           ref={svgRef}
@@ -352,6 +341,17 @@ export const CanvasMinimap = ({ nodes }: CanvasMinimapProps) => {
           {coverage === "near" ? "Весь граф" : "Рядом с кадром"}
         </button>
       </div>
+      <button
+        type="button"
+        className={styles.collapse}
+        aria-expanded={expanded}
+        aria-controls={mapId}
+        aria-label="Карта графа"
+        onClick={() => setExpanded(!expanded)}
+        title={expanded ? "Свернуть карту графа" : "Показать карту графа"}
+      >
+        {expanded ? <ChevronDownIcon size={16} /> : <ChevronUpIcon size={16} />}
+      </button>
     </div>
   );
 };

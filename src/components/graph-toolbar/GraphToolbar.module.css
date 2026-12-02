@@ -4,11 +4,10 @@
   align-items: flex-start;
   gap: var(--s-2);
   flex: 0 0 auto;
-  min-height: var(--h-toolbar);
   /* Справа резервируем место под рельс инструментов холста (а с открытым
      чатом — и под него: --toolbar-right во Flow), слева — под открытую
      боковую панель (её ширину каркас кладёт в --panel-offset). */
-  padding: var(--s-3) var(--toolbar-right, 60px) var(--s-3)
+  padding: 0 var(--toolbar-right, 60px) var(--s-3)
     calc(var(--s-4) + var(--panel-offset, 0px));
   transition:
     padding-left var(--t-base) var(--ease),
@@ -55,9 +54,12 @@
 }
 
 .collapse {
-  height: calc(28 * var(--u));
-  padding: 0 var(--s-3);
-  font-size: var(--fs-sm);
+  justify-content: center;
+  width: 36px;
+  height: 28px;
+  padding: 0;
+  border-top: 0;
+  border-radius: 0 0 var(--r-sm) var(--r-sm);
 }
 
 .expandedArrow {
