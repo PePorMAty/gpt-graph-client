@@ -18,12 +18,13 @@
 
 import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore, type FC } from "react";
 import { useStore } from "react-redux";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import type { RootState } from "../../store/store";
 import { useAppSelector } from "../../store/hooks";
 import { AI_MODELS, useAiConfig } from "../../hooks/useAiConfig";
+import { sourceHref } from "../../store/api/local-sources-api";
 import { buildChatSlice } from "../../utils/chatSlice";
 import { sourcesPoolKey } from "../../store/slices/gptSlice";
 import {
@@ -62,6 +63,15 @@ import { canUndo, forgetUndo, getUndoVersion, rememberBefore, subscribeUndo, tak
 import { setGraphData } from "../../store/slices/gptSlice";
 import { pushHistory } from "../../store/slices/historySlice";
 import styles from "./ChatPanel.module.css";
+
+const markdownComponents: Components = {
+  a({ href, children, title }) {
+    const isLocalSource = /^local-sources\/documents\/[1-9]\d*\/file(?:\?section=[1-9]\d*)?(?:#page=[1-9]\d*)?$/.test(href ?? "");
+    return isLocalSource && href
+      ? <a href={sourceHref(href)} title={title} target="_blank" rel="noopener noreferrer">{children}</a>
+      : <a href={href} title={title}>{children}</a>;
+  },
+};
 
 const EXAMPLES = [
   "Что это за продукт и где его производят?",
@@ -697,7 +707,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
                 </details>
               )}
               <div className={styles.markdown}>
-                <ReactMarkdown remarkPlugins={[remarkGfm]} disallowedElements={["img"]}>{m.content}</ReactMarkdown>
+                <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents} disallowedElements={["img"]}>{m.content}</ReactMarkdown>
               </div>
               {mode === "auto" && m.proposals?.map((p, i) => {
                 // Индекс — номер в ответе (closed хранит номера), поэтому

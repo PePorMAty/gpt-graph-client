@@ -87,8 +87,8 @@ describe("срез графа для чата", () => {
     const s = buildChatSlice(withData, edges, {
       sourcesOf: (label, dir) => pool[`${label}::${dir}`] as never,
     });
-    expect(s.products[0]).toEqual({ id: "p1", label: "Кумол", sources: { up: { count: 1, titles: ["ИТС 18 · Производство кумола"] } }, empty: true });
-    expect(s.products[1]).toEqual({ id: "p2", label: "Фенол", sources: { down: { count: 2, titles: ["Бисфенол А — обзор", "https://b"] } } });
+    expect(s.products[0]).toMatchObject({ id: "p1", label: "Кумол", sources: { up: { count: 1, titles: ["ИТС 18 · Производство кумола"] } }, empty: true });
+    expect(s.products[1]).toMatchObject({ id: "p2", label: "Фенол", sources: { down: { count: 2, titles: ["Бисфенол А — обзор", "https://b"] } } });
     expect(s.products[2]).toEqual({ id: "p3", label: "Ацетон", empty: true });
     expect(s.transformations[0].balance).toMatchObject({ status: "Частично рассчитан", basis: "Кумол" });
   });
@@ -103,9 +103,9 @@ describe("срез графа для чата", () => {
     const product = (ref: string, kg: number) => ({ ref, name: ref, massKg: { min: kg, max: kg, approx: false }, massText: "", label: "", basis: "" });
     const record = {
       id: 1, createdAt: "", model: null, kind: "transformation", transformation: "Аммоксидирование", basis: "Пропилен",
-      target: "Акрилонитрил", status: "calculated", statusLabel: "", refs, chain: null, basisText: null, nature: null,
-      products: [product("P1", 640), product("P2", 600), product("P3", 360)], coefficients: [], flows: [],
-      totals: { input: null, output: null, accumulation: null, residual: null, conclusion: null }, sources: [],
+      target: "Акрилонитрил", status: "calculated", statusLabel: "", refs, chain: null, basisText: "1 т пропилена", nature: null,
+      products: [product("P1", 640), product("P2", 600), product("P3", 360)], coefficients: [], steps: [{ title: "Аммоксидирование", fields: [{ label: "Расчёт", text: "Доля сырья 64 %." }] }], flows: [],
+      totals: { input: null, output: null, accumulation: null, residual: "2 кг", conclusion: null }, sources: [],
       sections: { transitions: "", balance: "", notes: "" }, answer: "",
     };
     const g = [
@@ -116,9 +116,11 @@ describe("срез графа для чата", () => {
         materialBalances: [{ record, nodeIds: { P1: "pr", P2: "acn", P3: "nh3", T1: "t" }, addedAt: "" }],
       }),
     ];
-    const s = buildChatSlice(g, [edge("pr", "t"), edge("nh3", "t"), edge("t", "acn")]);
-    expect(s.transformations[0].balance).toEqual({
+    const s = buildChatSlice(g, [edge("pr", "t"), edge("nh3", "t"), edge("t", "acn")], { selectedNodeId: "t" });
+    expect(s.selectedLabel).toBe("Аммоксидирование");
+    expect(s.transformations[0].balance).toMatchObject({
       status: "Рассчитан",
+      details: expect.stringMatching(/База расчёта: 1 т пропилена[\s\S]*Доля сырья 64 %[\s\S]*Неувязка: 2 кг/),
       basis: "Пропилен",
       inputs: { Пропилен: 0.64, Аммиак: 0.36 },
       outputs: { "Нитрил акриловой кислоты": 0.6 },

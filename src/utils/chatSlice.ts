@@ -20,7 +20,8 @@ import { productContext, type ProductContext } from "./productContext";
 export const CHAT_SLICE_LIMITS = { products: 600, transformations: 400, alternatives: 200, ends: 20, titles: 5, withSources: 80, note: 600, selection: 60 };
 
 /** Найденные источники продукта в одну сторону: сколько и первые названия. */
-type FoundSources = { count: number; titles: string[] };
+type SourceReference = { title: string; url: string };
+type FoundSources = { count: number; titles: string[]; refs?: SourceReference[] };
 
 export interface ChatGraphSlice {
   name: string;
@@ -43,6 +44,8 @@ export interface ChatGraphSlice {
       status: string;
       basis?: string;
       note?: string;
+      details?: string;
+      sources?: SourceReference[];
       /** Массы расчёта в долях массы сырья: по ним сквозной баланс цепочки. */
       inputs?: Record<string, number>;
       outputs?: Record<string, number>;
@@ -66,6 +69,7 @@ export interface ChatGraphSlice {
    * продукт». Старый сервер поле не читает.
    */
   selectedLabel: string | null;
+  selectedId?: string;
   selected: ProductContext | null;
   /**
    * Последние изменения графа из его истории (новые сверху): «построй
@@ -86,14 +90,54 @@ const onGraph = (n: CustomNode) => n.data?.chainVariant !== "alt";
 function foundSources(list: TechnologySource[] | undefined): FoundSources | undefined {
   const seen = new Set<string>();
   const titles: string[] = [];
+  const refs: SourceReference[] = [];
   for (const s of list ?? []) {
     const key = String(s.url || s.title || "").trim();
     if (!key || seen.has(key)) continue;
     seen.add(key);
     const title = String(s.title || s.url || "").trim();
     if (title && titles.length < CHAT_SLICE_LIMITS.titles) titles.push(title);
+    if (s.url && refs.length < CHAT_SLICE_LIMITS.titles) refs.push({ title, url: s.url });
   }
-  return seen.size ? { count: seen.size, titles } : undefined;
+  return seen.size ? { count: seen.size, titles, ...(refs.length ? { refs } : {}) } : undefined;
+}
+
+function balanceDetails(calc: MaterialBalanceCalc, labelOfId: (id: string) => string): string {
+  const { record: r } = calc;
+  const lines: string[] = [];
+  const add = (label: string, value: string | null | undefined, limit = 170) => {
+    const text = value?.replace(/\s+/g, " ").trim();
+    if (text) lines.push(`${label}: ${text.length > limit ? `${text.slice(0, limit)}…` : text}`);
+  };
+  const mass = (text: string, kg: { min: number; max: number } | null) =>
+    text || (kg ? `${kg.min === kg.max ? kg.min : `${kg.min}–${kg.max}`} кг` : "");
+  const basis = r.basisText || (r.basisAmount ? `${r.basisAmount.amount} ${r.basisAmount.unit} ${r.basis}` : "");
+  add("База расчёта", basis);
+  if (Object.keys(calc.shares ?? {}).length) {
+    lines.push("На графе есть ручные правки долей. Массы и итоги ниже относятся к исходному расчёту.");
+  }
+  for (const product of (r.products ?? []).slice(0, 6)) {
+    const name = (product.ref && labelOfId(calc.nodeIds?.[product.ref] ?? "")) || product.name;
+    add(name, mass(product.massText, product.massKg));
+  }
+  for (const flow of (r.flows ?? []).slice(0, 6)) {
+    const prefix = flow.direction === "in" ? "Вход" : flow.direction === "out" ? "Выход" : "Поток";
+    add(`${prefix} · ${flow.name}`, mass(flow.massText, flow.massKg));
+  }
+  for (const step of (r.steps ?? []).slice(0, 2)) {
+    for (const field of (step.fields ?? []).slice(0, 4)) add(field.label, field.text, 220);
+  }
+  for (const c of (r.coefficients ?? []).slice(0, 4)) {
+    add(c.indicator, [c.valueText, c.unit].filter(Boolean).join(" "));
+  }
+  add("Всего на входе", r.totals?.input);
+  add("Всего на выходе", r.totals?.output);
+  add("Накопление", r.totals?.accumulation);
+  add("Неувязка", r.totals?.residual);
+  add("Вывод", r.totals?.conclusion);
+  add("Примечания", r.sections?.notes, 220);
+  const text = lines.join("\n");
+  return text.length > 1800 ? `${text.slice(0, 1750)}…\nПодробности сокращены.` : text;
 }
 
 /**
@@ -109,6 +153,9 @@ function lastBalance(
   const calc = (n.data?.materialBalances as MaterialBalanceCalc[] | undefined)?.[0];
   if (!calc?.record) return undefined;
   const r = calc.record;
+  const details = balanceDetails(calc, labelOfId);
+  const sources = (r.sources ?? []).filter((s) => s.url && s.server?.status !== "failed")
+    .slice(0, CHAT_SLICE_LIMITS.titles).map(({ title, url }) => ({ title, url }));
   const note = statusReason(r)?.replace(/\s+/g, " ").trim().slice(0, CHAT_SLICE_LIMITS.note);
   let inputs: Record<string, number> | undefined;
   let outputs: Record<string, number> | undefined;
@@ -133,6 +180,8 @@ function lastBalance(
     status: STATUS_TEXT[r.status] ?? r.statusLabel ?? r.status,
     ...(r.basis ? { basis: r.basis } : {}),
     ...(note ? { note } : {}),
+    ...(details ? { details } : {}),
+    ...(sources.length ? { sources } : {}),
     ...(inputs && outputs ? { inputs, outputs } : {}),
   };
 }
@@ -217,7 +266,8 @@ export function buildChatSlice(
       .filter((n) => n.selected && onGraph(n) && labelOf(n) && (n.type === "product" || n.type === "transformation"))
       .slice(0, CHAT_SLICE_LIMITS.selection)
       .map((n) => ({ id: n.id, label: labelOf(n), kind: n.type === "transformation" ? ("transformation" as const) : ("product" as const) })),
-    selectedLabel: sel?.type === "product" ? labelOf(sel) || null : null,
+    selectedLabel: sel && onGraph(sel) ? labelOf(sel) || null : null,
+    ...(sel && onGraph(sel) ? { selectedId: sel.id } : {}),
     selected: sel?.type === "product" ? productContext(sel.id, nodes, edges) : null,
     recent: recent.slice(0, 10),
   };
