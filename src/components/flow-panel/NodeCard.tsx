@@ -7,6 +7,7 @@ import { NodeSourcesBlock } from "./NodeSourcesBlock";
 import { NodeBaseSourcesBlock } from "./NodeBaseSourcesBlock";
 import { CardTitleField } from "./CardTitleField";
 import { KeyInfoBlock } from "./KeyInfoBlock";
+import { ProcessFactsPanel } from "./ProcessFactsPanel";
 import { NodeIdentifiers } from "./NodeIdentifiers";
 import { IndustryPanel } from "../industry/IndustryPanel";
 import { TransformationBalance } from "../material-balance/MaterialBalanceSection";
@@ -37,7 +38,7 @@ import styles from "./NodeCard.module.css";
  * Вкладки карточки. У преобразования — маршруты и материальный баланс, у
  * продукта — ГИСП.
  */
-type CardTab = "brief" | "tech" | "industry" | "sources" | "routes" | "balance";
+type CardTab = "brief" | "tech" | "industry" | "sources" | "routes" | "balance" | "facts";
 
 /** Почему карточка только для просмотра — вместо молча пропавших кнопок. */
 const LOCK_TEXT: Record<NonNullable<FlowPanelProps["lockReason"]>, string> = {
@@ -213,7 +214,9 @@ export const NodeCard: FC<NodeCardProps> = ({
     }
     else if (hasAggregatedDesc)
       list.push({ id: "routes", label: "Технологические маршруты" });
-    if (kind === "transformation") list.push({ id: "balance", label: "Материальный баланс" });
+    if (kind === "transformation") {
+      list.push({ id: "balance", label: "Материальный баланс" }, { id: "facts", label: "Подтверждения" });
+    }
     return list;
   }, [kind, isProduct, hasAggregatedDesc]);
 
@@ -612,6 +615,8 @@ export const NodeCard: FC<NodeCardProps> = ({
           {activeTab === "balance" && nodeId && (
             <TransformationBalance nodeId={nodeId} readOnly={lockReason === "shared"} />
           )}
+
+          {activeTab === "facts" && nodeId && <ProcessFactsPanel key={nodeId} nodeId={nodeId} readOnly={readOnly} />}
 
           {/* ── Технологические маршруты (обобщение шага) ── */}
           {activeTab === "routes" && (
