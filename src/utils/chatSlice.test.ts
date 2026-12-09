@@ -28,7 +28,9 @@ describe("срез графа для чата", () => {
       { id: "p2", label: "Фенол" },
       { id: "p3", label: "Ацетон", empty: true },
     ]);
-    expect(s.transformations).toEqual([{ id: "t1", label: "Кумольный способ", inputs: ["Кумол"], outputs: ["Фенол", "Ацетон"] }]);
+    expect(s.transformations).toEqual([{
+      id: "t1", label: "Кумольный способ", inputs: ["Кумол"], outputs: ["Фенол", "Ацетон"], inputIds: ["p1"], outputIds: ["p2", "p3"],
+    }]);
     expect(s.selected).toBeNull();
   });
 
@@ -145,7 +147,10 @@ describe("срез графа для чата", () => {
 
   it("большой граф — не больше пределов сервера", () => {
     const many = Array.from({ length: 700 }, (_, i) => node(`p${i}`, "product", `Продукт ${i}`));
-    expect(buildChatSlice(many, []).products).toHaveLength(CHAT_SLICE_LIMITS.products);
+    const slice = buildChatSlice(many, []);
+    expect(slice.products).toHaveLength(CHAT_SLICE_LIMITS.products);
+    expect(slice.graphTruncated).toBe(true);
+    expect(buildChatSlice(nodes, edges).graphTruncated).toBe(false);
   });
 });
 
