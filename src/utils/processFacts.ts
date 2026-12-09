@@ -2,6 +2,9 @@ export const PROCESS_FACT_LIMIT = 12;
 export const PROCESS_FACT_STATEMENT_LIMIT = 240;
 export const PROCESS_FACT_EXCERPT_LIMIT = 600;
 
+// Скрывает вкладку и передачу записей в чат. Данные графа сохраняются как прежде.
+export const isProcessFactsEnabled = () => import.meta.env.VITE_PROCESS_FACTS === "true";
+
 export const PROCESS_FACT_KINDS = {
   input: "Сырьё",
   output: "Продукт",

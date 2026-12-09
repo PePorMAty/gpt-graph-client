@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { processFactSource, readProcessFacts, summarizeProcessFacts } from "./processFacts";
 import { buildSaveGraphPayload } from "./buildSaveGraphPayload";
 import { buildChatSlice } from "./chatSlice";
@@ -9,6 +9,7 @@ import type { CustomNode } from "../types";
 const source = { documentId: 17, sectionId: 60, title: "ИТС 31 · Сырьё", pages: "стр. 33–51", pdfPage: 34 };
 
 describe("подтверждения фактов преобразования", () => {
+  afterEach(() => vi.unstubAllEnvs());
   it("показывает частичное подтверждение, если часть фактов ещё проверяется", () => {
     const facts = readProcessFacts([
       { id: "raw", kind: "input", statement: "Основное сырьё", status: "confirmed", excerpt: "Цитата ИТС", source },
@@ -34,6 +35,10 @@ describe("подтверждения фактов преобразования",
     expect(graphSignature(nodes, [])).not.toBe(graphSignature([step], []));
     const saved = buildSaveGraphPayload({ nodes, edges: [], leafNodes: [], hasMore: false, originalPrompt: null, sourcesPool: {}, sourcesSeqCounter: { up: 0, down: 0 } });
     const { payload } = parseGraphJson(JSON.stringify(saved));
+    expect(payload.nodes[0].data.processFacts).toEqual(processFacts);
+    vi.stubEnv("VITE_PROCESS_FACTS", "");
+    expect(buildChatSlice(payload.nodes, payload.edges).transformations[0]).not.toHaveProperty("processFacts");
+    vi.stubEnv("VITE_PROCESS_FACTS", "true");
     expect(buildChatSlice(payload.nodes, payload.edges).transformations[0].processFacts).toEqual(processFacts);
   });
 });

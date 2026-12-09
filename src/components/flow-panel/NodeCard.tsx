@@ -13,6 +13,7 @@ import { IndustryPanel } from "../industry/IndustryPanel";
 import { TransformationBalance } from "../material-balance/MaterialBalanceSection";
 import { MarkdownEditor } from "../markdown-editor";
 import { toTransformationRoutesView } from "../../utils/transformationRoutesView";
+import { isProcessFactsEnabled } from "../../utils/processFacts";
 import { useDismiss } from "../../hooks/useDismiss";
 import {
   ArrowDownIcon,
@@ -215,7 +216,8 @@ export const NodeCard: FC<NodeCardProps> = ({
     else if (hasAggregatedDesc)
       list.push({ id: "routes", label: "Технологические маршруты" });
     if (kind === "transformation") {
-      list.push({ id: "balance", label: "Материальный баланс" }, { id: "facts", label: "Подтверждения" });
+      list.push({ id: "balance", label: "Материальный баланс" });
+      if (isProcessFactsEnabled()) list.push({ id: "facts", label: "Подтверждения" });
     }
     return list;
   }, [kind, isProduct, hasAggregatedDesc]);

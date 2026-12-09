@@ -16,7 +16,7 @@ import type { CustomNode } from "../types";
 import type { TechnologySource } from "../store/types";
 import { percentBalance, STATUS_TEXT, statusReason, type MaterialBalanceCalc } from "./materialBalance";
 import { productContext, type ProductContext } from "./productContext";
-import { readProcessFacts, type ProcessFact } from "./processFacts";
+import { isProcessFactsEnabled, readProcessFacts, type ProcessFact } from "./processFacts";
 
 export const CHAT_SLICE_LIMITS = { products: 600, transformations: 400, alternatives: 200, ends: 20, titles: 5, withSources: 80, note: 600, selection: 60 };
 
@@ -248,7 +248,7 @@ export function buildChatSlice(
     .map((n) => {
       const inputs = edges.filter((e) => e.target === n.id).map((e) => e.source);
       const outputs = edges.filter((e) => e.source === n.id).map((e) => e.target);
-      const processFacts = readProcessFacts(n.data.processFacts);
+      const processFacts = isProcessFactsEnabled() ? readProcessFacts(n.data.processFacts) : [];
       return {
         id: n.id,
         label: labelOf(n),
