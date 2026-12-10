@@ -1,5 +1,5 @@
 // components/Flow.tsx
-import { useCallback, useRef, useState, useEffect, useMemo } from "react";
+import { useCallback, useRef, useState, useEffect, useMemo, useSyncExternalStore } from "react";
 import {
   Background,
   ReactFlow,
@@ -47,6 +47,8 @@ import { checkIndustry, industryKey } from "./store/slices/industrySlice";
 import { checkLocalSources } from "./store/slices/localSourcesSlice";
 import { useAppSelector, useAppDispatch } from "./store/hooks";
 import { FlowPanel } from "./components/flow-panel";
+import { PanelBuildView } from "./components/flow-panel/FlowPanel";
+import { getAutoStepSnapshot, subscribeAutoStep } from "./components/flow-panel/stepAutopilot";
 import { Notification } from "./components/notification";
 import { ProductNode, TransformationNode } from "./components/nodes";
 
@@ -89,6 +91,19 @@ import {
   type CanvasMode,
 } from "./components/canvas-tools/CanvasTools";
 import { CanvasMinimap } from "./components/canvas-minimap/CanvasMinimap";
+import { ChatPanel } from "./components/chat/ChatPanel";
+import {
+  CHAT_ADD,
+  CHAT_AUTO_FOCUS,
+  CHAT_UNLAYOUT,
+  CHAT_CODES,
+  CHAT_DELETE,
+  CHAT_LAYOUT,
+  CHAT_MERGE,
+  CHAT_OPEN_CARD,
+  CHAT_RENAME,
+  CHAT_SHOW_NODES,
+} from "./components/chat/chatActions";
 import { CodesPickBar } from "./components/product-codes/CodesPickBar";
 import { ProductCodesModal, type CodesProduct } from "./components/product-codes/ProductCodesModal";
 import { nodeCodes } from "./utils/nodeCodes";
@@ -206,6 +221,13 @@ interface FlowProps {
    * «обвеса» — только переключатели представления над ним.
    */
   sharedView?: boolean;
+}
+
+/** Состав графа для «верни раскладку»: какие узлы и связи, без мест. */
+function layoutShape(nodes: { id: string }[], edges: Edge[]): string {
+  const ids = nodes.map((n) => n.id).sort().join("|");
+  const links = edges.map((e) => `${e.source}>${e.target}`).sort().join("|");
+  return `${ids}#${links}`;
 }
 
 export const Flow = ({ sharedView = false }: FlowProps = {}) => {
@@ -327,17 +349,25 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
    * объединении графов. Нужна она и просто так: после ручных правок, удалений
    * и достроенных шагов узлы разъезжаются, и вернуть порядок было нечем.
    */
-  const handleRelayout = useCallback(async () => {
-    if (!data.nodes.length) return;
+  const layoutBackupRef = useRef<{ nodes: CustomNode[]; edges: Edge[]; laid: string } | null>(null);
+  /** Места продуктов, только что добавленных из чата (см. chatEditRef.add). */
+  const chatPlacedRef = useRef<{ x: number; y: number }[]>([]);
+  const handleRelayout = useCallback(async (signal?: AbortSignal) => {
+    if (signal?.aborted || !data.nodes.length) return false;
     setIsApplyingLayout(true);
     try {
+      const before = { nodes: data.nodes, edges: data.edges };
       // Одинаковые преобразования — один узел (collapseDuplicateTransformations).
       // Шаги новые дублей не плодят, а графы, построенные раньше, приводятся
       // к этому здесь.
       const same = collapseDuplicateTransformations(data.nodes, data.edges);
       const { layoutForMergeTab } = await import("./hooks/useMergeGraph");
       const laid = await layoutForMergeTab(same.nodes, same.edges);
+      if (signal?.aborted) return false;
       dispatch(setGraphData({ nodes: laid.nodes, edges: laid.edges }));
+      // «Верни как было» (чат, 20.11): граф до раскладки и подпись того, что
+      // она дала, — отличить «после раскладки ничего не меняли».
+      layoutBackupRef.current = { ...before, laid: layoutShape(laid.nodes, laid.edges) };
       if (same.collapsed.length) {
         const names = [...new Set(same.collapsed)];
         const details =
@@ -358,8 +388,10 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         );
       }
       requestAnimationFrame(() => fitView({ padding: 0.2, duration: 500 }));
+      return true;
     } catch (e) {
       console.error("[relayout] не удалось пересчитать раскладку:", e);
+      return false;
     } finally {
       setIsApplyingLayout(false);
     }
@@ -891,6 +923,28 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
    */
   const canEditNodes = !readOnly;
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  // Чат с ИИ (PG-MIGRATION.md, этап 4) — панель справа от полотна.
+  const [chatOpen, setChatOpen] = useState(false);
+  // Задание автопилота чата: скрытый мастер шага (ниже, у FlowPanel).
+  const autoRun = useSyncExternalStore(subscribeAutoStep, getAutoStepSnapshot);
+  const closeChat = useCallback(() => setChatOpen(false), []);
+  // Правки по предложениям чата — переименование, объединение, новый
+  // продукт. Им нужны функции, объявленные ниже (saveChanges, проверка дубля,
+  // объединение), а слушатель событий — один на всё время: ссылка на свежие
+  // версии. Итог (сделано ли, id нового узла) уходит обратно в detail события.
+  const chatEditRef = useRef<{
+    rename: (nodeId: string, label: string) => boolean;
+    merge: (fromId: string, intoId: string) => boolean;
+    add: (label: string, nearId?: string, newId?: string) => string | null;
+    remove: (ids: string[]) => boolean;
+    layout: (signal: AbortSignal) => Promise<boolean>;
+    unlayout: () => "all" | "positions" | null;
+  } | null>(null);
+  // Окно кодов, открытое автопилотом чата: скрыто, подбор запускает само,
+  // итог — в чат (codesDoneRef).
+  const codesSignal = useRef<AbortSignal | undefined>(undefined);
+  const [codesHidden, setCodesHidden] = useState(false);
+  const codesDoneRef = useRef<((summary: string) => void) | null>(null);
 
   // Всплывающая подсказка о сохранении
   const [isSavedToastVisible, setIsSavedToastVisible] = useState(false);
@@ -1429,10 +1483,122 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
     return () => window.removeEventListener("highlight-node", handler);
   }, [focusOnNode, fitView]);
 
+  // Предложения чата (components/chat/chatActions.ts). «Построить шаг»,
+  // баланс, техописание: выбрать узел и открыть карточку — мастер шага или
+  // вкладку открывает сама карточка, забрав просьбу. «Показать на графе»:
+  // камера к узлам, первый подсвечен. Коды — окно «Определить коды» с этими
+  // продуктами; переименование и объединение — chatEditRef.
+  useEffect(() => {
+    const toNode = (id: string) => {
+      const fs = focusStateRef.current;
+      if (fs && fs.focusId !== id) focusOnNode(id);
+      else requestAnimationFrame(() => fitView({ nodes: [{ id }], padding: 0.6, maxZoom: 1.2, duration: 400 }));
+    };
+    const onStep = (e: Event) => {
+      const id = (e as CustomEvent<{ nodeId?: string }>).detail?.nodeId;
+      if (!id || !nodesRef.current.some((n) => n.id === id)) return;
+      saveChangesRef.current();
+      setSelectedNodeId(id);
+      setIsPanelOpen(true);
+      setCardShown((n) => n + 1);
+      setContextMenu(null);
+      toNode(id);
+    };
+    const onShow = (e: Event) => {
+      const { ids: requested = [], stepDirection } =
+        (e as CustomEvent<{ ids?: string[]; stepDirection?: BuildDirection }>).detail ?? {};
+      const ids = [...new Set(requested)];
+      // Redux уже применил шаг, но React Flow получит новые узлы при рендере.
+      const visibleIds = stepDirection ? ids : ids.filter((id) => nodesRef.current.some((n) => n.id === id));
+      if (!visibleIds.length) return;
+      if (focusStateRef.current) {
+        if (stepDirection) {
+          setFocusScope((scope) => scope === (stepDirection === "up" ? "chain-down" : "chain-up") ? "steps" : scope);
+          setFocusDepth((depth) => Math.max(1, depth));
+          focusOnNode(visibleIds[0]);
+        } else {
+          toNode(visibleIds[0]);
+        }
+      } else {
+        requestAnimationFrame(() => fitView({ nodes: visibleIds.map((id) => ({ id })), padding: 0.35, maxZoom: 1.2, duration: 500 }));
+      }
+      setHighlightedId(visibleIds[0]);
+      setTimeout(() => setHighlightedId(null), 3000);
+    };
+    const onCodes = (e: Event) => {
+      const d = (e as CustomEvent<{ ids?: string[]; hidden?: boolean; signal?: AbortSignal; onDone?: (s: string) => void; started?: boolean }>)
+        .detail;
+      const ids = (d?.ids ?? []).filter((id) =>
+        nodesRef.current.some((n) => n.id === id && n.type === "product" && n.data?.chainVariant !== "alt"),
+      );
+      if (!ids.length) return;
+      saveChangesRef.current();
+      setContextMenu(null);
+      codesSignal.current = d?.signal;
+      setCodesHidden(!!d?.hidden);
+      codesDoneRef.current = d?.onDone ?? null;
+      if (d) d.started = true;
+      setCodesPick(ids);
+      setCodesModal(true);
+    };
+    const onRename = (e: Event) => {
+      const d = (e as CustomEvent<{ nodeId?: string; label?: string; ok?: boolean }>).detail;
+      if (d?.nodeId && d.label) d.ok = chatEditRef.current?.rename(d.nodeId, d.label) ?? false;
+    };
+    const onMerge = (e: Event) => {
+      const d = (e as CustomEvent<{ fromId?: string; intoId?: string; ok?: boolean }>).detail;
+      if (d?.fromId && d.intoId) d.ok = chatEditRef.current?.merge(d.fromId, d.intoId) ?? false;
+    };
+    const onAdd = (e: Event) => {
+      const d = (e as CustomEvent<{ label?: string; nearId?: string; newId?: string; id?: string | null }>).detail;
+      if (d?.label) d.id = chatEditRef.current?.add(d.label, d.nearId, d.newId) ?? null;
+    };
+    // Автопилот без окон: узел выбран (по нему строит скрытый мастер), камера
+    // к нему, карточка и мастер не открываются.
+    const onAutoFocus = (e: Event) => {
+      const id = (e as CustomEvent<{ nodeId?: string }>).detail?.nodeId;
+      if (!id || !nodesRef.current.some((n) => n.id === id)) return;
+      saveChangesRef.current();
+      setSelectedNodeId(id);
+      setContextMenu(null);
+      toNode(id);
+    };
+    const onDelete = (e: Event) => {
+      const d = (e as CustomEvent<{ ids?: string[]; ok?: boolean }>).detail;
+      if (d?.ids?.length) d.ok = chatEditRef.current?.remove(d.ids) ?? false;
+    };
+    const onLayout = (e: Event) => {
+      const d = (e as CustomEvent<{ signal: AbortSignal; result?: Promise<boolean> }>).detail;
+      if (d) d.result = chatEditRef.current?.layout(d.signal);
+    };
+    const onUnlayout = (e: Event) => {
+      const d = (e as CustomEvent<{ result?: "all" | "positions" | null }>).detail;
+      if (d) d.result = chatEditRef.current?.unlayout() ?? null;
+    };
+    const events: [string, (e: Event) => void][] = [
+      [CHAT_OPEN_CARD, onStep],
+      [CHAT_SHOW_NODES, onShow],
+      [CHAT_CODES, onCodes],
+      [CHAT_RENAME, onRename],
+      [CHAT_MERGE, onMerge],
+      [CHAT_ADD, onAdd],
+      [CHAT_AUTO_FOCUS, onAutoFocus],
+      [CHAT_DELETE, onDelete],
+      [CHAT_LAYOUT, onLayout],
+      [CHAT_UNLAYOUT, onUnlayout],
+    ];
+    events.forEach(([name, fn]) => window.addEventListener(name, fn));
+    return () => events.forEach(([name, fn]) => window.removeEventListener(name, fn));
+  }, [focusOnNode, fitView]);
+
   // Находим выбранный узел
   const selectedNode = data.nodes?.find(
     (node: Node) => node.id === selectedNodeId,
   );
+  // Узел, у которого автопилот чата строит шаг без окна (stepAutopilot.ts).
+  const autoNode = autoRun?.headless
+    ? data.nodes?.find((node: Node) => node.id === autoRun.nodeId)
+    : undefined;
 
   // При открытии панели устанавливаем текущее значение
   useEffect(() => {
@@ -1658,6 +1824,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
   useEffect(() => {
     if (loadSeqRef.current === loadSeq) return;
     loadSeqRef.current = loadSeq;
+    layoutBackupRef.current = null;
     setIsPanelOpen(false);
     setSelectedNodeId(null);
     setTempNodeLabel("");
@@ -2194,24 +2361,131 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
    * Закладка уходящего узла переезжает на оставшийся, карточка — тоже: она
    * была открыта на узле, которого больше нет.
    */
+  const mergeProducts = useCallback(
+    (fromId: string, intoId: string, intoLabel: string) => {
+      if (bookmarkedIds.has(fromId)) {
+        dispatch(removeBookmark(fromId));
+        if (!bookmarkedIds.has(intoId)) {
+          dispatch(addBookmark({ nodeId: intoId, label: intoLabel, kind: "product" }));
+        }
+      }
+      dispatch(mergeProductNodes({ fromId, intoId }));
+      handleFocusLinkedProduct(intoId);
+      showToast("success", `Узлы объединены — «${intoLabel}»`);
+    },
+    [bookmarkedIds, dispatch, handleFocusLinkedProduct],
+  );
+
   const handleMergeDuplicate = useCallback(() => {
     if (!duplicatePrompt) return;
     const { nodeId: fromId, dup } = duplicatePrompt;
     setDuplicatePrompt(null);
     if (!data.nodes.some((n) => n.id === fromId)) return;
+    mergeProducts(fromId, dup.nodeId, dup.label);
+  }, [duplicatePrompt, data.nodes, mergeProducts]);
 
-    if (bookmarkedIds.has(fromId)) {
-      dispatch(removeBookmark(fromId));
-      if (!bookmarkedIds.has(dup.nodeId)) {
-        dispatch(
-          addBookmark({ nodeId: dup.nodeId, label: dup.label, kind: "product" }),
-        );
+  // Переименование и объединение по предложению чата — те же действия, что у
+  // человека: правки в карточке сперва сохраняются, новое название продукта
+  // проверяется на дубль (окно «Такой продукт уже есть»).
+  chatEditRef.current = {
+    rename: (nodeId, label) => {
+      const node = nodesRef.current.find((n) => n.id === nodeId);
+      if (readOnly || !node) return false;
+      saveChangesRef.current();
+      dispatch(updateNodeData({ nodeId, data: { label } }));
+      showToast("success", `Узел переименован — «${label}»`);
+      if (node.type === "product") checkDuplicateProduct(nodeId, label);
+      return true;
+    },
+    merge: (fromId, intoId) => {
+      const isProduct = (id: string) => nodesRef.current.find((n) => n.id === id && n.type === "product");
+      const into = isProduct(intoId);
+      if (readOnly || fromId === intoId || !isProduct(fromId) || !into) return false;
+      saveChangesRef.current();
+      mergeProducts(fromId, intoId, String(into.data?.label ?? ""));
+      return true;
+    },
+    // Новый продукт — рядом с названным соседом, иначе в середине экрана;
+    // камера к нему, как «Показать на графе».
+    // id — от сервера, если ИИ в том же ответе строит шаг от нового узла.
+    add: (label, nearId, newId) => {
+      if (readOnly) return null;
+      saveChangesRef.current();
+      const near = nearId ? nodesRef.current.find((n) => n.id === nearId) : undefined;
+      const base = near
+        ? { x: near.position.x + 280, y: near.position.y }
+        : screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
+      // Свободное место: несколько продуктов одним ответом («добавь бензол,
+      // толуол и ксилол») вставали друг на друга (20.11). Узлы этого же
+      // ответа ещё не в nodesRef — полотно не успело перерисоваться, —
+      // поэтому помним и их места.
+      const taken = [...nodesRef.current.map((n) => n.position), ...chatPlacedRef.current];
+      const free = (p: { x: number; y: number }) =>
+        !taken.some((t) => Math.abs(t.x - p.x) < 240 && Math.abs(t.y - p.y) < 90);
+      let position = base;
+      for (let k = 1; !free(position) && k < 40; k++) position = { x: base.x, y: base.y + k * 100 };
+      chatPlacedRef.current = [...chatPlacedRef.current.slice(-20), position];
+      const id = newId && !nodesRef.current.some((n) => n.id === newId) ? newId : crypto.randomUUID();
+      dispatch(addNode({ type: "product", label, position, id }));
+      showToast("success", `Добавлен продукт «${label}»`);
+      setTimeout(() => window.dispatchEvent(new CustomEvent(CHAT_SHOW_NODES, { detail: { ids: [id] } })), 300);
+      return id;
+    },
+    // Чат вызывает удаление после подтверждения действия.
+    remove: (ids) => {
+      const present = ids.filter((id) => nodesRef.current.some((n) => n.id === id));
+      if (readOnly || !present.length) return false;
+      saveChangesRef.current();
+      for (const id of present) {
+        for (const dir of ["down", "up"] as const) dispatch(clearStepState({ nodeId: id, direction: dir }));
       }
-    }
-    dispatch(mergeProductNodes({ fromId, intoId: dup.nodeId }));
-    handleFocusLinkedProduct(dup.nodeId);
-    showToast("success", `Узлы объединены — «${dup.label}»`);
-  }, [duplicatePrompt, data.nodes, bookmarkedIds, dispatch, handleFocusLinkedProduct]);
+      dispatch(removeNodes(present));
+      if (selectedNodeId !== null && present.includes(selectedNodeId)) {
+        setIsPanelOpen(false);
+        resetSelectionAfterClose();
+      }
+      showToast("success", present.length === 1 ? "Узел удалён" : `Удалено узлов: ${present.length}`);
+      return true;
+    },
+    layout: async (signal) => {
+      if (readOnly || focusOn || !nodesRef.current.length) return false;
+      return handleRelayout(signal);
+    },
+    // Прежняя раскладка: граф не меняли — целиком, как был; меняли — только
+    // места прежних узлов, новое остаётся где стоит. Отмена одна.
+    unlayout: () => {
+      const backup = layoutBackupRef.current;
+      if (readOnly || !backup) return null;
+      layoutBackupRef.current = null;
+      saveChangesRef.current();
+      const { nodes, edges } = data;
+      if (layoutShape(nodes, edges) === backup.laid) {
+        // Узлы — нынешние (правки описаний после раскладки не теряются),
+        // места и связи — до раскладки (схлопнутые дубли тоже вернутся).
+        const now = new Map(nodes.map((n) => [n.id, n]));
+        dispatch(
+          setGraphData({
+            nodes: backup.nodes.map((n) => {
+              const cur = now.get(n.id);
+              return cur ? { ...cur, position: n.position } : n;
+            }),
+            edges: backup.edges,
+          }),
+        );
+        requestAnimationFrame(() => fitView({ padding: 0.2, duration: 500 }));
+        return "all";
+      }
+      const was = new Map(backup.nodes.map((n) => [n.id, n.position]));
+      dispatch(
+        setGraphData({
+          nodes: nodes.map((n) => (was.has(n.id) ? { ...n, position: was.get(n.id)! } : n)),
+          edges,
+        }),
+      );
+      requestAnimationFrame(() => fitView({ padding: 0.2, duration: 500 }));
+      return "positions";
+    },
+  };
 
   // Обработчик изменения имени узла
   const handleNodeNameChange = useCallback(
@@ -2410,19 +2684,19 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
 
   // ─── Per-direction handlers (factories) ───
   const handleFindSources = useCallback(
-    (direction: BuildDirection) =>
+    (direction: BuildDirection, nodeId: string | null, node: Node | undefined) =>
       async (opts?: {
         customSystemPrompt?: string;
         maxItems?: number;
         allowedDomains?: string[];
       }) => {
-        if (!selectedNodeId || !selectedNode) return;
-        const productName = String(selectedNode.data?.label || "").trim();
+        if (!nodeId || !node) return;
+        const productName = String(node.data?.label || "").trim();
         if (!productName) return;
 
         await dispatch(
           fetchSources({
-            nodeId: selectedNodeId,
+            nodeId: nodeId,
             productName,
             maxItems: opts?.maxItems ?? 5,
             direction,
@@ -2431,28 +2705,28 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
           }),
         ).unwrap();
       },
-    [dispatch, selectedNodeId, selectedNode],
+    [dispatch],
   );
 
   const handleAggregateSources = useCallback(
-    (direction: BuildDirection) =>
+    (direction: BuildDirection, nodeId: string | null, node: Node | undefined) =>
       async (
         customSystemPrompt?: string,
         customUserPrompt?: string,
         selectedSources?: TechnologySource[],
       ) => {
-      if (!selectedNodeId || !selectedNode) return;
-      const productName = String(selectedNode.data?.label || "").trim();
+      if (!nodeId || !node) return;
+      const productName = String(node.data?.label || "").trim();
       if (!productName) return;
 
       // sources from node.data per-direction
       const dirSources =
         direction === "up"
-          ? (selectedNode.data?.sourcesUp as TechnologySource[])
-          : (selectedNode.data?.sourcesDown as TechnologySource[]);
+          ? (node.data?.sourcesUp as TechnologySource[])
+          : (node.data?.sourcesDown as TechnologySource[]);
 
       // fallback to sourcesSlice
-      const sliceKey = sourcesKey(selectedNodeId, direction);
+      const sliceKey = sourcesKey(nodeId, direction);
       const sliceState = sourcesByNodeId[sliceKey];
       // Пользователь мог отметить чекбоксами подмножество источников (3.1) —
       // тогда обобщаем только по ним.
@@ -2465,7 +2739,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
 
       await dispatch(
         aggregateSources({
-          nodeId: selectedNodeId,
+          nodeId: nodeId,
           productName,
           sources: payloadSources,
           direction,
@@ -2474,76 +2748,76 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         }),
       ).unwrap();
     },
-    [dispatch, selectedNodeId, selectedNode, sourcesByNodeId],
+    [dispatch, sourcesByNodeId],
   );
 
   // ─── Chain sessions (multi-session, per-direction) ───
   const chainSessions = useAppSelector((s) => s.graph.chainSessions);
 
   const handleInitChain = useCallback(
-    (direction: BuildDirection) => async (customSystemPrompt?: string) => {
-      if (!selectedNodeId || !selectedNode) return;
+    (direction: BuildDirection, nodeId: string | null, node: Node | undefined) => async (customSystemPrompt?: string) => {
+      if (!nodeId || !node) return;
 
       const descField = direction === "up" ? "upDescription" : "downDescription";
       const techText = String(
-        selectedNode.data?.[descField] ||
-        selectedNode.data?.description ||
+        node.data?.[descField] ||
+        node.data?.description ||
         "",
       ).trim();
 
       await dispatch(
         buildChainLevel1({
-          nodeId: selectedNodeId,
-          productName: String(selectedNode.data?.label || "").trim(),
+          nodeId: nodeId,
+          productName: String(node.data?.label || "").trim(),
           techText,
           direction,
           customSystemPrompt,
         }),
       ).unwrap();
     },
-    [dispatch, selectedNodeId, selectedNode],
+    [dispatch],
   );
 
   const handleExpandNext = useCallback(
-    (direction: BuildDirection) => async () => {
-      if (!selectedNodeId) return;
-      const sKey = sourcesKey(selectedNodeId, direction);
+    (direction: BuildDirection, nodeId: string | null) => async () => {
+      if (!nodeId) return;
+      const sKey = sourcesKey(nodeId, direction);
       await dispatch(
-        expandNextInQueue({ sessionKey: sKey, realRootNodeId: selectedNodeId }),
+        expandNextInQueue({ sessionKey: sKey, realRootNodeId: nodeId }),
       ).unwrap();
     },
-    [dispatch, selectedNodeId],
+    [dispatch],
   );
 
   // ─── Step-by-step chain handlers (new /step/* flow) ───
 
   const ensureStepSession = useCallback(
-    (direction: BuildDirection) => {
-      if (!selectedNodeId) return null;
-      const sKey = stepSessionKey(selectedNodeId, direction);
+    (direction: BuildDirection, nodeId: string | null) => {
+      if (!nodeId) return null;
+      const sKey = stepSessionKey(nodeId, direction);
       if (!stepChainSessions[sKey]) {
         dispatch(
           initStepChainSession({
             sessionKey: sKey,
             direction,
-            rootNodeId: selectedNodeId,
-            currentProductNodeId: selectedNodeId,
+            rootNodeId: nodeId,
+            currentProductNodeId: nodeId,
           }),
         );
       }
       return sKey;
     },
-    [dispatch, selectedNodeId, stepChainSessions],
+    [dispatch, stepChainSessions],
   );
 
   const handleAcceptStep = useCallback(
-    (direction: BuildDirection) =>
+    (direction: BuildDirection, nodeId: string | null, signal?: AbortSignal) =>
       (
         selectedContinueProductNodeId?: string,
         filteredStep?: import("./store/types").StepChainApiStep,
       ) => {
-        if (!selectedNodeId) return;
-        const sKey = stepSessionKey(selectedNodeId, direction);
+        if (!nodeId || signal?.aborted) return;
+        const sKey = stepSessionKey(nodeId, direction);
         // Якорь шага мог исчезнуть с полотна (удалён, или граф сменился —
         // после объединения у узлов новые id). Шаг тогда класть некуда;
         // редьюсер закроет превью, а причину называем здесь.
@@ -2557,7 +2831,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         // Обобщённое описание шага продукта-якоря (markdown) — прокинем на
         // создаваемую transformation-ноду (см. stepToFlow / карточка преобразования).
         const anchorAggregatedText =
-          sourcesByNodeId[sourcesKey(selectedNodeId, direction)]
+          sourcesByNodeId[sourcesKey(nodeId, direction)]
             ?.stepAggregatedText ?? null;
         dispatch(
           acceptPendingStep({
@@ -2567,12 +2841,12 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
             anchorAggregatedText,
           }),
         );
-        dispatch(resetStepBuild({ nodeId: selectedNodeId, direction }));
+        dispatch(resetStepBuild({ nodeId: nodeId, direction }));
         // stepAggregatedText НЕ чистим: после построения основного пути
         // альтернативы должны остаться видимыми, и useEffect пересоздаст
         // alt-ноды по сохранённому тексту с переиспользованием их позиций.
       },
-    [dispatch, selectedNodeId, sourcesByNodeId, stepChainSessions, data.nodes],
+    [dispatch, sourcesByNodeId, stepChainSessions, data.nodes],
   );
 
   // Активные запросы поиска источников — по ключу продукт+направление.
@@ -2583,19 +2857,19 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
   >({});
 
   const handleCancelStepSources = useCallback(
-    (direction: BuildDirection) => () => {
-      if (!selectedNodeId) return;
-      const runKey = sourcesKey(selectedNodeId, direction);
+    (direction: BuildDirection, nodeId: string | null) => () => {
+      if (!nodeId) return;
+      const runKey = sourcesKey(nodeId, direction);
       const running = stepSourcesRequestsRef.current[runKey];
       if (!running) return;
       running.abort("cancelled-by-user");
       delete stepSourcesRequestsRef.current[runKey];
     },
-    [selectedNodeId],
+    [],
   );
 
   const handleFetchStepSourcesV2 = useCallback(
-    (direction: BuildDirection) =>
+    (direction: BuildDirection, nodeId: string | null, node: Node | undefined, signal?: AbortSignal) =>
       (opts?: {
         customSystemPrompt?: string;
         maxItems?: number;
@@ -2603,16 +2877,16 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         provider?: string;
         model?: string;
       }) => {
-      if (!selectedNodeId) return;
-      ensureStepSession(direction);
-      const sKey = stepSessionKey(selectedNodeId, direction);
-      const productName = String(selectedNode?.data?.label || "").trim();
+      if (!nodeId || signal?.aborted) return;
+      ensureStepSession(direction, nodeId);
+      const sKey = stepSessionKey(nodeId, direction);
+      const productName = String(node?.data?.label || "").trim();
       if (!productName) return;
 
       dispatch(
         setStepChainContinueProduct({
           sessionKey: sKey,
-          productNodeId: selectedNodeId,
+          productNodeId: nodeId,
         }),
       );
 
@@ -2621,7 +2895,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
 
       const running = dispatch(
         fetchStepSourcesV2({
-          nodeId: selectedNodeId,
+          nodeId: nodeId,
           productName,
           direction,
           ...(existingSources.length ? { existingSources } : {}),
@@ -2632,12 +2906,12 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
             : {}),
           ...(opts?.provider ? { provider: opts.provider } : {}),
           ...(opts?.model ? { model: opts.model } : {}),
-        }),
+        }, { signal }),
       );
 
       // Держим ссылку на запрос, чтобы его можно было прервать кнопкой.
       // Ключ по продукту+направлению: параллельные поиски не мешают друг другу.
-      const runKey = sourcesKey(selectedNodeId, direction);
+      const runKey = sourcesKey(nodeId, direction);
       stepSourcesRequestsRef.current[runKey] = running;
       void running.finally(() => {
         if (stepSourcesRequestsRef.current[runKey] === running) {
@@ -2647,15 +2921,13 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
     },
     [
       dispatch,
-      selectedNodeId,
-      selectedNode,
       ensureStepSession,
       sourcesPool,
     ],
   );
 
   const handleAggregateStepSources = useCallback(
-    (direction: BuildDirection) =>
+    (direction: BuildDirection, nodeId: string | null, node: Node | undefined, signal?: AbortSignal) =>
       (
         customSystemPrompt?: string,
         customUserPrompt?: string,
@@ -2663,15 +2935,15 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         provider?: string,
         model?: string,
       ) => {
-      if (!selectedNodeId) return;
-      const sKey = stepSessionKey(selectedNodeId, direction);
-      const productName = String(selectedNode?.data?.label || "").trim();
+      if (!nodeId || signal?.aborted) return;
+      const sKey = stepSessionKey(nodeId, direction);
+      const productName = String(node?.data?.label || "").trim();
       if (!productName) return;
 
       dispatch(
         setStepChainContinueProduct({
           sessionKey: sKey,
-          productNodeId: selectedNodeId,
+          productNodeId: nodeId,
         }),
       );
 
@@ -2689,7 +2961,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
       // Цепочка вокруг продукта, а не его описание: описание модель
       // принимала за цепочку и называла им раскрываемый продукт.
       const existingChain = buildStepChainContext(
-        selectedNodeId,
+        nodeId,
         data.nodes,
         data.edges,
         direction,
@@ -2697,7 +2969,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
 
       dispatch(
         aggregateStepSources({
-          nodeId: selectedNodeId,
+          nodeId: nodeId,
           productName,
           direction,
           sources: poolSources,
@@ -2706,13 +2978,11 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
           ...(customUserPrompt ? { customUserPrompt } : {}),
           ...(provider ? { provider } : {}),
           ...(model ? { model } : {}),
-        }),
+        }, { signal }),
       );
     },
     [
       dispatch,
-      selectedNodeId,
-      selectedNode,
       sourcesPool,
       data.nodes,
       data.edges,
@@ -2724,10 +2994,10 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
   // «своим»), и в node.data.sourcesUp/Down (отображение full-chain потока).
   // Возвращает текст ошибки или null при успехе.
   const handleAddManualSource = useCallback(
-    (direction: BuildDirection) =>
+    (direction: BuildDirection, nodeId: string | null, node: Node | undefined) =>
       (src: { title: string; url: string; description?: string }): string | null => {
-        if (!selectedNodeId || !selectedNode) return "Узел не выбран";
-        const productName = String(selectedNode.data?.label || "").trim();
+        if (!nodeId || !node) return "Узел не выбран";
+        const productName = String(node.data?.label || "").trim();
         if (!productName) return "У узла нет названия";
 
         const parsed = normalizeSourceUrl(src.url);
@@ -2739,7 +3009,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
 
         const dirField = direction === "up" ? "sourcesUp" : "sourcesDown";
         const nodeSources =
-          (selectedNode.data?.[dirField] as TechnologySource[] | undefined) ?? [];
+          (node.data?.[dirField] as TechnologySource[] | undefined) ?? [];
         const poolSources =
           sourcesPool[poolKey(productName, direction)]?.sources ?? [];
         // Объединяем оба хранилища (могли разойтись), дедуп по адресу.
@@ -2765,7 +3035,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         if (seen.has(key)) {
           dispatch(
             updateNodeData({
-              nodeId: selectedNodeId,
+              nodeId: nodeId,
               data: { [dirField]: merged },
             }),
           );
@@ -2791,37 +3061,37 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         dispatch(addSourcesToPool({ productName, direction, sources: next }));
         dispatch(
           updateNodeData({
-            nodeId: selectedNodeId,
+            nodeId: nodeId,
             data: { [dirField]: next },
           }),
         );
         return null;
       },
-    [dispatch, selectedNodeId, selectedNode, sourcesPool],
+    [dispatch, sourcesPool],
   );
 
   const handleBuildStep = useCallback(
-    (direction: BuildDirection) =>
+    (direction: BuildDirection, nodeId: string | null, node: Node | undefined, signal?: AbortSignal) =>
     (
       customText?: string,
       customSystemPrompt?: string,
       provider?: string,
       model?: string,
     ) => {
-      if (!selectedNodeId) return;
-      ensureStepSession(direction);
-      const sKey = stepSessionKey(selectedNodeId, direction);
-      const productName = String(selectedNode?.data?.label || "").trim();
+      if (!nodeId || signal?.aborted) return;
+      ensureStepSession(direction, nodeId);
+      const sKey = stepSessionKey(nodeId, direction);
+      const productName = String(node?.data?.label || "").trim();
       if (!productName) return;
 
       dispatch(
         setStepChainContinueProduct({
           sessionKey: sKey,
-          productNodeId: selectedNodeId,
+          productNodeId: nodeId,
         }),
       );
 
-      const sliceKey = sourcesKey(selectedNodeId, direction);
+      const sliceKey = sourcesKey(nodeId, direction);
       const sliceState = sourcesByNodeId[sliceKey];
       const aggregated =
         customText ?? sliceState?.stepAggregatedText ?? "";
@@ -2833,7 +3103,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
       dispatch(
         buildStep({
           sessionKey: sKey,
-          nodeId: selectedNodeId,
+          nodeId: nodeId,
           productName,
           direction,
           techText: aggregated,
@@ -2841,13 +3111,11 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
           ...(customSystemPrompt ? { customSystemPrompt } : {}),
           ...(provider ? { provider } : {}),
           ...(model ? { model } : {}),
-        }),
+        }, { signal }),
       );
     },
     [
       dispatch,
-      selectedNodeId,
-      selectedNode,
       sourcesByNodeId,
       sourcesPool,
       ensureStepSession,
@@ -2861,19 +3129,19 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
   const altTextSeen = useRef(new Map<string, string>());
 
   const handleClearStepState = useCallback(
-    (direction: BuildDirection) => () => {
-      if (!selectedNodeId) return;
-      dispatch(clearStepState({ nodeId: selectedNodeId, direction }));
-      dispatch(removeStepAlternativeNodes({ nodeId: selectedNodeId, direction }));
-      altTextSeen.current.delete(sourcesKey(selectedNodeId, direction));
+    (direction: BuildDirection, nodeId: string | null, node: Node | undefined) => () => {
+      if (!nodeId) return;
+      dispatch(clearStepState({ nodeId: nodeId, direction }));
+      dispatch(removeStepAlternativeNodes({ nodeId: nodeId, direction }));
+      altTextSeen.current.delete(sourcesKey(nodeId, direction));
       // «Начать заново» — значит и найденные источники шага забыть. Раньше они
       // оставались, мастер стоял на том же экране с тем же списком, и кнопка
       // выглядела неработающей. Найденное моделью сохранено в базе сервера:
       // вернуть его можно кнопкой «К источникам из базы».
-      const productName = String(selectedNode?.data?.label ?? "").trim();
+      const productName = String(node?.data?.label ?? "").trim();
       if (productName) dispatch(clearSourcesPool({ productName, direction }));
     },
-    [dispatch, selectedNodeId, selectedNode],
+    [dispatch],
   );
 
   // ─── Create / remove step alternative nodes when aggregate text changes ───
@@ -2882,10 +3150,14 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
   // обоих направлений заново: при построении «вверх» под продуктом вставали
   // альтернативы его давнего обобщения «вниз», и удалённые с полотна
   // альтернативы возвращались.
+  // Узлы — выбранный и узел автопилота чата: его скрытый мастер обобщает,
+  // пока человек смотрит другие узлы, и альтернативы должны встать у него.
+  const autoNodeId = autoNode?.id ?? null;
   useEffect(() => {
-    if (!selectedNodeId) return;
+    for (const nodeId of new Set([selectedNodeId, autoNodeId])) {
+    if (!nodeId) continue;
     for (const direction of ["up", "down"] as const) {
-      const sKey = sourcesKey(selectedNodeId, direction);
+      const sKey = sourcesKey(nodeId, direction);
       const sliceState = sourcesByNodeId[sKey];
       const text = sliceState?.stepAggregatedText;
       if (!text) {
@@ -2906,40 +3178,42 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
       if (alts.length > 1) {
         dispatch(
           createStepAlternativeNodes({
-            nodeId: selectedNodeId,
+            nodeId: nodeId,
             direction,
             alternatives: alts.slice(1),
           }),
         );
       } else {
-        dispatch(removeStepAlternativeNodes({ nodeId: selectedNodeId, direction }));
+        dispatch(removeStepAlternativeNodes({ nodeId: nodeId, direction }));
       }
+    }
     }
   }, [
     selectedNodeId,
+    autoNodeId,
     sourcesByNodeId,
     dispatch,
   ]);
 
   // ─── Build DirectionTabProps for each direction ───
   const buildDirectionTab = useCallback(
-    (direction: BuildDirection): DirectionTabProps => {
-      if (!selectedNodeId || !selectedNode) {
+    (direction: BuildDirection, nodeId: string | null, node: Node | undefined, signal?: AbortSignal): DirectionTabProps => {
+      if (!nodeId || !node) {
         return {
           direction,
           sources: [],
         };
       }
 
-      const sKey = sourcesKey(selectedNodeId, direction);
+      const sKey = sourcesKey(nodeId, direction);
       const sliceState = sourcesByNodeId[sKey];
       const session = chainSessions[sKey];
 
       // sources from node.data per-direction
       const nodeSources =
         direction === "up"
-          ? (selectedNode.data?.sourcesUp as TechnologySource[])
-          : (selectedNode.data?.sourcesDown as TechnologySource[]);
+          ? (node.data?.sourcesUp as TechnologySource[])
+          : (node.data?.sourcesDown as TechnologySource[]);
 
       const effectiveSources: TechnologySource[] =
         nodeSources ?? sliceState?.sources ?? [];
@@ -2949,13 +3223,13 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
       const aggField = direction === "up" ? "sourcesAggregatedUp" : "sourcesAggregatedDown";
       const descField = direction === "up" ? "upDescription" : "downDescription";
       const hasAggregated =
-        Boolean(selectedNode.data?.[aggField]) ||
+        Boolean(node.data?.[aggField]) ||
         sliceState?.aggregateStatus === "succeeded";
 
       const chainReady = !!session?.rawChain;
       const chainUiEnabled = !!chainReady;
       const isActiveChainRoot =
-        chainUiEnabled && selectedNodeId === selectedNodeId; // root is always the selected node for this session
+        chainUiEnabled && nodeId === nodeId; // root is always the selected node for this session
 
       const queueLen = chainReady
         ? Math.max(
@@ -2972,13 +3246,13 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
 
       const chainLoadingForNode =
         (chainBuild?.status === "loading" &&
-          chainBuild?.nodeId === selectedNodeId &&
+          chainBuild?.nodeId === nodeId &&
           chainBuild?.direction === direction) ||
         session?.chainStatus === "loading";
 
       const chainErrorForNode =
         (chainBuild?.status === "failed" &&
-          chainBuild?.nodeId === selectedNodeId &&
+          chainBuild?.nodeId === nodeId &&
           chainBuild?.direction === direction
           ? chainBuild?.error
           : null) ||
@@ -2990,7 +3264,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
           : "Получить цепочку (chain)";
 
       // step-by-step chain
-      const sKeyStep = stepSessionKey(selectedNodeId, direction);
+      const sKeyStep = stepSessionKey(nodeId, direction);
       const stepSession = stepChainSessions[sKeyStep];
 
       const lastStep =
@@ -3017,41 +3291,41 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
 
       const baseResult: DirectionTabProps = {
         direction,
-        onFindSources: handleFindSources(direction),
+        onFindSources: handleFindSources(direction, nodeId, node),
         sourcesLoading: sliceState?.status === "loading",
         sourcesError: sliceState?.error ?? null,
         sources: effectiveSources,
 
-        onAggregateSources: handleAggregateSources(direction),
-        onAddManualSource: handleAddManualSource(direction),
+        onAggregateSources: handleAggregateSources(direction, nodeId, node),
+        onAddManualSource: handleAddManualSource(direction, nodeId, node),
         aggregateLoading: sliceState?.aggregateStatus === "loading",
         aggregateError: sliceState?.aggregateError ?? null,
         hasAggregated,
         aggregatedDescription:
-          (selectedNode.data?.[descField] as string) ??
+          (node.data?.[descField] as string) ??
           sliceState?.aggregatedDescription ??
           null,
         onChangeAggregatedDescription: (e) => {
-          if (!selectedNodeId) return;
+          if (!nodeId) return;
           dispatch(
             updateNodeData({
-              nodeId: selectedNodeId,
+              nodeId: nodeId,
               data: { [descField]: e.target.value },
             }),
           );
         },
         onChangeStepAggregatedText: (text) => {
-          if (!selectedNodeId) return;
+          if (!nodeId) return;
           dispatch(
             setStepAggregatedText({
-              nodeId: selectedNodeId,
+              nodeId: nodeId,
               direction,
               text,
             }),
           );
         },
 
-        productName: String(selectedNode.data?.label || "").trim(),
+        productName: String(node.data?.label || "").trim(),
 
         chainLoading: chainLoadingForNode,
         chainError: chainErrorForNode,
@@ -3060,11 +3334,11 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         isActiveChainRoot,
         canInitChainHere,
         initChainLabel,
-        onInitChain: handleInitChain(direction),
+        onInitChain: handleInitChain(direction, nodeId, node),
 
         queueLen,
         chainPid: queuePid,
-        onExpandNext: handleExpandNext(direction),
+        onExpandNext: handleExpandNext(direction, nodeId),
 
         // Признак «это окно построения, а не вкладка карточки». Раньше здесь
         // жил выбор режима — «вся цепочка» или «по шагам»; режим остался один,
@@ -3076,14 +3350,16 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         stepChainError: stepSession?.error ?? null,
         stepChainStepCount: stepSession?.steps.length ?? 0,
 
-        stepChainCurrentProductLabel: String(selectedNode.data?.label || ""),
-        stepChainCurrentProductNodeId: selectedNodeId,
+        stepChainCurrentProductLabel: String(node.data?.label || ""),
+        stepChainCurrentProductNodeId: nodeId,
         stepChainInsufficientProducts:
           stepSession?.insufficientProducts ?? [],
 
-        onAcceptStep: handleAcceptStep(direction),
+        onAcceptStep: handleAcceptStep(direction, nodeId, signal),
         onRejectStep: () => dispatch(rejectPendingStep(sKeyStep)),
-        onForceStepPreview: () => dispatch(forceStepPreview(sKeyStep)),
+        onForceStepPreview: () => {
+          if (!signal?.aborted) dispatch(forceStepPreview(sKeyStep));
+        },
         onUndoStep: () => dispatch(undoLastStep(sKeyStep)),
 
         pendingStep: stepSession?.pendingStep ?? null,
@@ -3098,8 +3374,8 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         // Продукт и его предки по построению: обобщение, ведущее только к
         // ним, — шаг назад по цепочке (см. stepLoopsBack).
         stepLineage: [
-          String(selectedNode.data?.label || "").trim(),
-          ...getAncestorProductLabels(selectedNodeId, data.nodes, data.edges),
+          String(node.data?.label || "").trim(),
+          ...getAncestorProductLabels(nodeId, data.nodes, data.edges),
         ].filter(Boolean),
 
         stepChainBranchOptions: branchOptions,
@@ -3115,14 +3391,14 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         // Always read pool for the panel's own product — panel actions target
         // the selected node, not the chain tip.
         stepSources: (() => {
-          const lbl = String(selectedNode.data?.label ?? "");
+          const lbl = String(node.data?.label ?? "");
           const poolSrcs = sourcesPool[poolKey(lbl, direction)]?.sources;
           // Fallback на резервное хранилище по nodeId (sourcesSlice) — на
           // случай рассинхрона ключа пула.
           return poolSrcs?.length ? poolSrcs : (sliceState?.sources ?? []);
         })(),
         stepSourcesOrigin: (() => {
-          const lbl = String(selectedNode.data?.label ?? "");
+          const lbl = String(node.data?.label ?? "");
           const entry = sourcesPool[poolKey(lbl, direction)];
           return entry?.originProduct &&
             poolKey(entry.originProduct, direction) !== poolKey(lbl, direction)
@@ -3131,7 +3407,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         })(),
         stepNeedsFreshSources:
           needsFreshSources[
-            poolKey(String(selectedNode.data?.label ?? ""), direction)
+            poolKey(String(node.data?.label ?? ""), direction)
           ] ?? null,
         stepSourcesStatus: sliceState?.stepSourcesStatus ?? "idle",
         stepSourcesError: sliceState?.stepSourcesError ?? null,
@@ -3149,27 +3425,28 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         stepBuildError: sliceState?.stepBuildError ?? null,
         stepBuiltFromAggregate: sliceState?.stepBuiltFromAggregate ?? false,
 
-        onFetchStepSources: handleFetchStepSourcesV2(direction),
-        onCancelStepSources: handleCancelStepSources(direction),
+        onFetchStepSources: handleFetchStepSourcesV2(direction, nodeId, node, signal),
+        onCancelStepSources: handleCancelStepSources(direction, nodeId),
         onMergeBaseSources: (baseSources: TechnologySource[]) => {
-          const productName = String(selectedNode.data?.label ?? "").trim();
+          if (signal?.aborted) return;
+          const productName = String(node.data?.label ?? "").trim();
           if (!productName) return;
           dispatch(
             mergeBaseSources({ productName, direction, sources: baseSources }),
           );
         },
-        onAggregateStepSources: handleAggregateStepSources(direction),
-        onBuildStep: handleBuildStep(direction),
-        onClearStepState: handleClearStepState(direction),
+        onAggregateStepSources: handleAggregateStepSources(direction, nodeId, node, signal),
+        onBuildStep: handleBuildStep(direction, nodeId, node, signal),
+        onClearStepState: handleClearStepState(direction, nodeId, node),
       };
 
       // ── Override for step alternative nodes ──
       const isStepAlt =
-        selectedNode.data?.chainVariant === "alt" &&
-        selectedNode.data?.stepAltDirection === direction;
+        node.data?.chainVariant === "alt" &&
+        node.data?.stepAltDirection === direction;
 
       if (isStepAlt) {
-        const rootNodeId = String(selectedNode.data?.chainRootNodeId || "");
+        const rootNodeId = String(node.data?.chainRootNodeId || "");
         const rootNode = data.nodes.find((n) => n.id === rootNodeId);
         if (rootNode) {
           const rootProductName = String(rootNode.data?.label || "").trim();
@@ -3177,11 +3454,11 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
           const rootSliceState = sourcesByNodeId[rootSKey];
           const rootStepSKey = stepSessionKey(rootNodeId, direction);
           const rootStepSession = stepChainSessions[rootStepSKey];
-          const altDesc = String(selectedNode.data?.description || "");
+          const altDesc = String(node.data?.description || "");
           // У каждой альтернативы своё построение — статус и превью шага: их
           // строят несколько сразу. Источники и обобщение — продукта, общие;
           // принятый шаг уходит в историю продукта (отмена — там же).
-          const altNodeId = selectedNode.id;
+          const altNodeId = node.id;
           const altSliceState =
             sourcesByNodeId[sourcesKey(altNodeId, direction)];
           const altStepSKey = `alt::${altNodeId}::${direction}`;
@@ -3224,6 +3501,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
             provider?: string,
             model?: string,
           ) => {
+            if (signal?.aborted) return;
             // Текст, из которого строим (с правкой в окне, если была), —
             // он же ляжет во вкладку «Технологические маршруты» преобразования.
             const altText = customText || altDesc;
@@ -3254,7 +3532,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
                 // всегда уходило на дефолтный провайдер.
                 ...(provider ? { provider } : {}),
                 ...(model ? { model } : {}),
-              }),
+              }, { signal }),
             );
           };
 
@@ -3262,6 +3540,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
             selectedContinueProductNodeId?: string,
             filteredStep?: import("./store/types").StepChainApiStep,
           ) => {
+            if (signal?.aborted) return;
             const sKey = stepSessionKey(rootNodeId, direction);
             // Шаг принимается в сессию продукта — там история и отмена; у
             // продукта её может ещё не быть, если строили только альтернативы.
@@ -3282,12 +3561,12 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
             // переживают пере-обобщение.
             const altAcceptKey = alternativeKey({
               fullDescription: altDesc,
-              title: String(selectedNode?.data?.label ?? ""),
+              title: String(node?.data?.label ?? ""),
             });
             // Описание альтернативы — во вкладку «Технологические маршруты»
             // нового преобразования, как обобщение у обычного шага.
             const routeText = alternativeRouteText(
-              String(selectedNode?.data?.label ?? ""),
+              String(node?.data?.label ?? ""),
               altBuiltText.current.get(altNodeId) ?? altDesc,
             );
             dispatch(
@@ -3308,16 +3587,15 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
             dispatch(rejectPendingStep(altStepSKey));
             dispatch(resetStepBuild({ nodeId: altNodeId, direction }));
           };
-          baseResult.onForceStepPreview = () =>
-            dispatch(forceStepPreview(altStepSKey));
+          baseResult.onForceStepPreview = () => {
+            if (!signal?.aborted) dispatch(forceStepPreview(altStepSKey));
+          };
         }
       }
 
       return baseResult;
     },
     [
-      selectedNodeId,
-      selectedNode,
       sourcesByNodeId,
       chainSessions,
       chainBuild,
@@ -3342,13 +3620,24 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
   );
 
   const downTab = useMemo(
-    () => buildDirectionTab("down"),
-    [buildDirectionTab],
+    () => buildDirectionTab("down", selectedNodeId, selectedNode),
+    [buildDirectionTab, selectedNodeId, selectedNode],
   );
   const upTab = useMemo(
-    () => buildDirectionTab("up"),
-    [buildDirectionTab],
+    () => buildDirectionTab("up", selectedNodeId, selectedNode),
+    [buildDirectionTab, selectedNodeId, selectedNode],
   );
+  // Скрытый мастер автопилота — у своего узла, а не у выбранного: пока шаг
+  // строится (минуты), человек смотрит граф и щёлкает по узлам, и щелчок
+  // снимал задание («шаг остановлен», 20.11).
+  const autoSignal = autoRun?.signal;
+  const autoTabs = useMemo(() => {
+    if (!autoNode) return null;
+    return {
+      down: buildDirectionTab("down", autoNode.id, autoNode, autoSignal),
+      up: buildDirectionTab("up", autoNode.id, autoNode, autoSignal),
+    };
+  }, [autoNode, autoSignal, buildDirectionTab]);
 
   // Группы источников для таблицы: реальные из sourcesPool по всем продуктам.
   // Каждая группа = продукт×направление с пометкой наследования (inheritedFrom)
@@ -3572,7 +3861,16 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
       {/* Панель над холстом. Обёртка нужна для замера высоты при подгонке
           камеры в фокус-режиме (см. fitFocusCamera). В просмотре по ссылке
           на ней остаются переключатели представления: они граф не меняют. */}
-      <div ref={toolbarWrapRef} className={styles.toolbarWrap}>
+      <div
+        ref={toolbarWrapRef}
+        className={styles.toolbarWrap}
+        // Чат открыт — чипы фильтров не заходят под его панель.
+        style={
+          chatOpen && !sharedView
+            ? ({ "--toolbar-right": "calc(var(--chat-right) + var(--w-panel) + var(--s-3))" } as React.CSSProperties)
+            : undefined
+        }
+      >
         <GraphToolbar
           graphName={graphDisplayName}
           productsOnly={productsOnly}
@@ -3600,7 +3898,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         // В «Фокусе» граф правят, поэтому «Сохранить» есть; «Разложить» и
         // «Очистить» — про полный граф, которого на экране нет.
         canClear={data.nodes.length > 0 && !focusOn}
-        onRelayout={handleRelayout}
+        onRelayout={() => void handleRelayout()}
         canRelayout={data.nodes.length > 0 && !focusOn}
         relayouting={isApplyingLayout}
         saveFlash={saveFlash}
@@ -3618,6 +3916,8 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         }}
         codesActive={codesPick !== null}
         canDetermineCodes={data.nodes.some((n) => n.type === "product")}
+        onChat={sharedView ? undefined : () => setChatOpen((v) => !v)}
+        chatOpen={chatOpen}
       />
 
       <ReactFlow
@@ -3684,6 +3984,9 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
           окрестность кадра, иначе на больших графах узлы неразличимы.
           Живёт вне <ReactFlow>, чтобы её клики не доходили до полотна. */}
       {data.nodes.length > 0 && <CanvasMinimap nodes={baseFlowNodes} />}
+      {chatOpen && !sharedView && (
+        <ChatPanel onClose={closeChat} selectedNodeId={selectedNodeId} readOnly={readOnly} />
+      )}
       {codesPick !== null && !codesModal && (
         <CodesPickBar
           picked={codesPicked.map((p) => ({ id: p.id, label: p.label }))}
@@ -3694,6 +3997,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         />
       )}
       {codesPick !== null && codesModal && (
+        <div hidden={codesHidden} aria-hidden={codesHidden || undefined}>
         <ProductCodesModal
           products={codesPicked}
           onRemove={(id) => setCodesPick((prev) => prev?.filter((x) => x !== id) ?? prev)}
@@ -3701,8 +4005,23 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
           onClose={() => {
             setCodesModal(false);
             setCodesPick(null);
+            setCodesHidden(false);
+          }}
+          autoStart={codesHidden}
+          signal={codesHidden ? codesSignal.current : undefined}
+          onDone={(summary) => {
+            const done = codesDoneRef.current;
+            codesDoneRef.current = null;
+            // Скрытое окно автопилота закрывается само: итог уже в чате.
+            if (codesHidden) {
+              setCodesModal(false);
+              setCodesPick(null);
+              setCodesHidden(false);
+            }
+            done?.(summary);
           }}
         />
+        </div>
       )}
       <SaveGraphModal
         isOpen={showSaveGraphModal}
@@ -3798,6 +4117,21 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
           })()}
           onClose={() => setContextMenu(null)}
         />
+      )}
+      {/* Автопилот чата: мастер шага без окна — скрытым, у узла задания;
+          ход виден в чате. Щелчки по другим узлам его не трогают; узел
+          удалили или открыли другой граф — мастер исчезает, и задание
+          снимается (PanelBuildView отменяет его при уходе). */}
+      {autoRun?.headless && autoNode && autoTabs && (
+        <div hidden aria-hidden="true">
+          <PanelBuildView
+            key={`${autoRun.nodeId}:${autoRun.direction}`}
+            productName={String(autoNode.data?.label ?? "")}
+            downTab={autoTabs.down}
+            upTab={autoTabs.up}
+            auto={{ direction: autoRun.direction, until: autoRun.until }}
+          />
+        </div>
       )}
       <FlowPanel
         onClose={closePanel}

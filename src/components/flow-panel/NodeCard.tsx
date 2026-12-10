@@ -7,11 +7,13 @@ import { NodeSourcesBlock } from "./NodeSourcesBlock";
 import { NodeBaseSourcesBlock } from "./NodeBaseSourcesBlock";
 import { CardTitleField } from "./CardTitleField";
 import { KeyInfoBlock } from "./KeyInfoBlock";
+import { ProcessFactsPanel } from "./ProcessFactsPanel";
 import { NodeIdentifiers } from "./NodeIdentifiers";
 import { IndustryPanel } from "../industry/IndustryPanel";
 import { TransformationBalance } from "../material-balance/MaterialBalanceSection";
 import { MarkdownEditor } from "../markdown-editor";
 import { toTransformationRoutesView } from "../../utils/transformationRoutesView";
+import { isProcessFactsEnabled } from "../../utils/processFacts";
 import { useDismiss } from "../../hooks/useDismiss";
 import {
   ArrowDownIcon,
@@ -29,13 +31,15 @@ import {
 } from "../icons";
 import { sourceHref } from "../../store/api/local-sources-api";
 import { sourceLinkText } from "../../utils/sourceOrigin";
+import { CHAT_OPEN_CARD, takePendingCard } from "../chat/chatActions";
+import { autoStepFor } from "./stepAutopilot";
 import styles from "./NodeCard.module.css";
 
 /**
  * Вкладки карточки. У преобразования — маршруты и материальный баланс, у
  * продукта — ГИСП.
  */
-type CardTab = "brief" | "tech" | "industry" | "sources" | "routes" | "balance";
+type CardTab = "brief" | "tech" | "industry" | "sources" | "routes" | "balance" | "facts";
 
 /** Почему карточка только для просмотра — вместо молча пропавших кнопок. */
 const LOCK_TEXT: Record<NonNullable<FlowPanelProps["lockReason"]>, string> = {
@@ -58,6 +62,8 @@ interface NodeCardProps extends FlowPanelProps {
     downTab: DirectionTabProps;
     upTab: DirectionTabProps;
     onBack?: () => void;
+    /** Мастер на автопилоте — по просьбе чата (stepAutopilot.ts). */
+    auto?: { direction: "up" | "down"; until: "preview" | "add" | "sources" | "aggregate" } | null;
   }>;
 }
 
@@ -145,11 +151,31 @@ export const NodeCard: FC<NodeCardProps> = ({
   // Сброс при смене выбранного узла. Материальный баланс остаётся открытым
   // при переходе к другому преобразованию: так удобно пройти по цепочке.
   useEffect(() => {
-    setTab((cur) => (cur === "balance" && kind === "transformation" ? cur : "brief"));
-    setBuildOpen(false);
+    // Чат предложил шаг от этого узла или его вкладку (карточка предложения
+    // в чате) — сразу мастер шага или эта вкладка.
+    const request = nodeId ? takePendingCard(nodeId) : null;
+    setTab((cur) =>
+      request?.kind === "tab" ? request.tab : cur === "balance" && kind === "transformation" ? cur : "brief",
+    );
+    setBuildOpen(!readOnly && request?.kind === "step");
     setDescEditing(false);
     setMenuOpen(false);
-  }, [nodeId, kind]);
+  }, [nodeId, kind, readOnly]);
+
+  // Та же просьба чата, когда карточка уже открыта на этом узле: узел не
+  // сменился, и эффект выше не повторится.
+  useEffect(() => {
+    const onRequest = (e: Event) => {
+      if (!nodeId || (e as CustomEvent<{ nodeId?: string }>).detail?.nodeId !== nodeId) return;
+      const request = takePendingCard(nodeId);
+      if (request?.kind === "tab") {
+        setBuildOpen(false);
+        setTab(request.tab);
+      } else if (request?.kind === "step" && !readOnly) setBuildOpen(true);
+    };
+    window.addEventListener(CHAT_OPEN_CARD, onRequest);
+    return () => window.removeEventListener(CHAT_OPEN_CARD, onRequest);
+  }, [nodeId, readOnly]);
 
   // Esc закрывает окно построения.
   useEffect(() => {
@@ -189,7 +215,10 @@ export const NodeCard: FC<NodeCardProps> = ({
     }
     else if (hasAggregatedDesc)
       list.push({ id: "routes", label: "Технологические маршруты" });
-    if (kind === "transformation") list.push({ id: "balance", label: "Материальный баланс" });
+    if (kind === "transformation") {
+      list.push({ id: "balance", label: "Материальный баланс" });
+      if (isProcessFactsEnabled()) list.push({ id: "facts", label: "Подтверждения" });
+    }
     return list;
   }, [kind, isProduct, hasAggregatedDesc]);
 
@@ -344,6 +373,7 @@ export const NodeCard: FC<NodeCardProps> = ({
               type="button"
               className={`${styles.tab} ${activeTab === t.id ? styles.tabActive : ""}`}
               onClick={() => setTab(t.id)}
+              aria-pressed={activeTab === t.id}
             >
               {t.label}
             </button>
@@ -588,6 +618,8 @@ export const NodeCard: FC<NodeCardProps> = ({
             <TransformationBalance nodeId={nodeId} readOnly={lockReason === "shared"} />
           )}
 
+          {activeTab === "facts" && nodeId && <ProcessFactsPanel key={nodeId} nodeId={nodeId} readOnly={readOnly} />}
+
           {/* ── Технологические маршруты (обобщение шага) ── */}
           {activeTab === "routes" && (
             <MarkdownEditor
@@ -634,6 +666,7 @@ export const NodeCard: FC<NodeCardProps> = ({
                   downTab={downTab}
                   upTab={upTab}
                   onBack={() => setBuildOpen(false)}
+                  auto={autoStepFor(nodeId)}
                 />
               )}
             </div>

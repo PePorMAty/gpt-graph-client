@@ -311,9 +311,10 @@ const sourcesSlice = createSlice({
         const { nodeId, direction } = action.meta.arg;
         const key = sourcesKey(nodeId, direction);
         state.byNodeId[key] = state.byNodeId[key] ?? makeNodeState();
-        state.byNodeId[key].stepAggregateStatus = "failed";
-        state.byNodeId[key].stepAggregateError =
-          (action.payload as string) || "Ошибка обобщения step-источников";
+        state.byNodeId[key].stepAggregateStatus = action.meta.aborted ? "idle" : "failed";
+        state.byNodeId[key].stepAggregateError = action.meta.aborted
+          ? null
+          : (action.payload as string) || "Ошибка обобщения step-источников";
       })
       // --------- STEP BUILD (/step/build) ----------
       // Статус — у statusNodeId, если он есть: альтернативы строятся от
@@ -337,9 +338,10 @@ const sourcesSlice = createSlice({
         const { nodeId, statusNodeId, direction } = action.meta.arg;
         const key = sourcesKey(statusNodeId ?? nodeId, direction);
         state.byNodeId[key] = state.byNodeId[key] ?? makeNodeState();
-        state.byNodeId[key].stepBuildStatus = "failed";
-        state.byNodeId[key].stepBuildError =
-          (action.payload as string) || "Ошибка построения step-шага";
+        state.byNodeId[key].stepBuildStatus = action.meta.aborted ? "idle" : "failed";
+        state.byNodeId[key].stepBuildError = action.meta.aborted
+          ? null
+          : (action.payload as string) || "Ошибка построения step-шага";
       });
   },
 });

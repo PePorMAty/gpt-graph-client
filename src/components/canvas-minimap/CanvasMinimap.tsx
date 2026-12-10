@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -9,6 +10,7 @@ import { useReactFlow, useStore, useViewport, type Node } from "@xyflow/react";
 
 import { minimapNodeColor } from "../../utils/minimapNodeColor";
 import { estimateNodeSize } from "../nodes/nodeBox";
+import { ChevronDownIcon, ChevronUpIcon } from "../icons";
 import styles from "./CanvasMinimap.module.css";
 
 /** Габариты панели мини-карты на QHD (px). На меньших экранах CSS ужимает
@@ -89,6 +91,8 @@ export const CanvasMinimap = ({ nodes }: CanvasMinimapProps) => {
   const paneW = useStore((s) => s.width);
   const paneH = useStore((s) => s.height);
 
+  const [expanded, setExpanded] = useState(true);
+  const mapId = useId();
   const [coverage, setCoverage] = useState<Coverage>("near");
   const panelRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -235,105 +239,118 @@ export const CanvasMinimap = ({ nodes }: CanvasMinimapProps) => {
   );
 
   return (
-    <div className={styles.panel} ref={panelRef}>
-      <svg
-        ref={svgRef}
-        className={styles.map}
-        viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
-        preserveAspectRatio="none"
-        onPointerDown={(e) => {
-          if (e.button !== 0) return;
-          dragging.current = true;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          moveCamera(e.clientX, e.clientY);
-        }}
-        onPointerMove={(e) => {
-          if (dragging.current) moveCamera(e.clientX, e.clientY);
-        }}
-        onPointerUp={(e) => {
-          dragging.current = false;
-          e.currentTarget.releasePointerCapture(e.pointerId);
-        }}
-        onWheel={(e) => {
-          // Колесо над картой меняет масштаб полотна — как у прежней карты.
-          zoomTo(zoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2), { duration: 0 });
-        }}
-      >
-        {visible.map((b) => {
-          // Совсем мелкие на карте узлы подтягиваем до различимого размера,
-          // сохраняя центр: иначе на большом графе они пропадают совсем.
-          const w = Math.max(b.w, MIN_NODE_PX / scale);
-          const h = Math.max(b.h, (MIN_NODE_PX * 0.6) / scale);
-          return (
+    <div className={styles.dock}>
+      <div id={mapId} className={styles.panel} ref={panelRef} hidden={!expanded}>
+        <svg
+          ref={svgRef}
+          className={styles.map}
+          viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
+          preserveAspectRatio="none"
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            dragging.current = true;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            moveCamera(e.clientX, e.clientY);
+          }}
+          onPointerMove={(e) => {
+            if (dragging.current) moveCamera(e.clientX, e.clientY);
+          }}
+          onPointerUp={(e) => {
+            dragging.current = false;
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }}
+          onWheel={(e) => {
+            // Колесо над картой меняет масштаб полотна — как у прежней карты.
+            zoomTo(zoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2), { duration: 0 });
+          }}
+        >
+          {visible.map((b) => {
+            // Совсем мелкие на карте узлы подтягиваем до различимого размера,
+            // сохраняя центр: иначе на большом графе они пропадают совсем.
+            const w = Math.max(b.w, MIN_NODE_PX / scale);
+            const h = Math.max(b.h, (MIN_NODE_PX * 0.6) / scale);
+            return (
+              <rect
+                key={b.id}
+                x={b.x - (w - b.w) / 2}
+                y={b.y - (h - b.h) / 2}
+                width={w}
+                height={h}
+                rx={Math.min(2 / scale, h / 3)}
+                fill={b.color}
+              />
+            );
+          })}
+
+          {showLabels &&
+            visible.map((b) => (
+              <text
+                key={`t-${b.id}`}
+                x={b.x + b.w / 2}
+                y={b.y + b.h / 2 + fontSize * 0.35}
+                className={styles.label}
+                fontSize={fontSize}
+                textAnchor="middle"
+              >
+                {b.label.length > Math.floor(b.w / (fontSize * 0.55))
+                  ? b.label.slice(0, Math.floor(b.w / (fontSize * 0.55)) - 1) + "…"
+                  : b.label}
+              </text>
+            ))}
+
+          {/* Затемнение вокруг кадра: четыре прямоугольника, чтобы сам кадр
+              остался незакрашенным и без обводки. */}
+          <g className={styles.mask}>
             <rect
-              key={b.id}
-              x={b.x - (w - b.w) / 2}
-              y={b.y - (h - b.h) / 2}
-              width={w}
-              height={h}
-              rx={Math.min(2 / scale, h / 3)}
-              fill={b.color}
+              x={view.x}
+              y={view.y}
+              width={view.w}
+              height={Math.max(frame.y - view.y, 0)}
             />
-          );
-        })}
+            <rect
+              x={view.x}
+              y={frame.y + frame.h}
+              width={view.w}
+              height={Math.max(view.y + view.h - (frame.y + frame.h), 0)}
+            />
+            <rect
+              x={view.x}
+              y={frame.y}
+              width={Math.max(frame.x - view.x, 0)}
+              height={frame.h}
+            />
+            <rect
+              x={frame.x + frame.w}
+              y={frame.y}
+              width={Math.max(view.x + view.w - (frame.x + frame.w), 0)}
+              height={frame.h}
+            />
+          </g>
+        </svg>
 
-        {showLabels &&
-          visible.map((b) => (
-            <text
-              key={`t-${b.id}`}
-              x={b.x + b.w / 2}
-              y={b.y + b.h / 2 + fontSize * 0.35}
-              className={styles.label}
-              fontSize={fontSize}
-              textAnchor="middle"
-            >
-              {b.label.length > Math.floor(b.w / (fontSize * 0.55))
-                ? b.label.slice(0, Math.floor(b.w / (fontSize * 0.55)) - 1) + "…"
-                : b.label}
-            </text>
-          ))}
-
-        {/* Затемнение вокруг кадра: четыре прямоугольника, чтобы сам кадр
-            остался незакрашенным и без обводки. */}
-        <g className={styles.mask}>
-          <rect
-            x={view.x}
-            y={view.y}
-            width={view.w}
-            height={Math.max(frame.y - view.y, 0)}
-          />
-          <rect
-            x={view.x}
-            y={frame.y + frame.h}
-            width={view.w}
-            height={Math.max(view.y + view.h - (frame.y + frame.h), 0)}
-          />
-          <rect
-            x={view.x}
-            y={frame.y}
-            width={Math.max(frame.x - view.x, 0)}
-            height={frame.h}
-          />
-          <rect
-            x={frame.x + frame.w}
-            y={frame.y}
-            width={Math.max(view.x + view.w - (frame.x + frame.w), 0)}
-            height={frame.h}
-          />
-        </g>
-      </svg>
-
+        <button
+          type="button"
+          className={styles.toggle}
+          onClick={() => setCoverage((c) => (c === "near" ? "whole" : "near"))}
+          title={
+            coverage === "near"
+              ? "Показать граф целиком"
+              : "Показать окрестность кадра"
+          }
+        >
+          {coverage === "near" ? "Весь граф" : "Рядом с кадром"}
+        </button>
+      </div>
       <button
         type="button"
-        className={styles.toggle}
-        onClick={() => setCoverage((c) => (c === "near" ? "whole" : "near"))}
-        title={
-          coverage === "near"
-            ? "Показать граф целиком"
-            : "Показать окрестность кадра"
-        }
+        className={styles.collapse}
+        aria-expanded={expanded}
+        aria-controls={mapId}
+        aria-label="Карта графа"
+        onClick={() => setExpanded(!expanded)}
+        title={expanded ? "Свернуть карту графа" : "Показать карту графа"}
       >
-        {coverage === "near" ? "Весь граф" : "Рядом с кадром"}
+        {expanded ? <ChevronDownIcon size={16} /> : <ChevronUpIcon size={16} />}
       </button>
     </div>
   );

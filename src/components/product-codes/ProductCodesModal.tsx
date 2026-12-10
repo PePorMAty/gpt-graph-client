@@ -51,6 +51,11 @@ interface Props {
   /** Назад к выбору на полотне. */
   onChangeSelection: () => void;
   onClose: () => void;
+  /** Окно открыл автопилот чата: подбор начинается сам, когда пришли промпты. */
+  autoStart?: boolean;
+  signal?: AbortSignal;
+  /** Подбор закончен — итог строкой (автопилот чата, окно скрыто). */
+  onDone?: (summary: string) => void;
 }
 
 const KINDS: { kind: ProductCodeKind; name: string; desc: string }[] = [
@@ -93,7 +98,7 @@ const CodeRow: FC<{ kind: ProductCodeKind; r?: ProductCodeResult }> = ({ kind, r
     </div>
   ) : null;
 
-export const ProductCodesModal: FC<Props> = ({ products, onRemove, onChangeSelection, onClose }) => {
+export const ProductCodesModal: FC<Props> = ({ products, onRemove, onChangeSelection, onClose, autoStart = false, signal, onDone }) => {
   const dispatch = useAppDispatch();
   const store = useStore<RootState>();
   const [kinds, setKinds] = useState<Set<ProductCodeKind>>(() => new Set(["okpd2", "tnved"]));
@@ -115,6 +120,17 @@ export const ProductCodesModal: FC<Props> = ({ products, onRemove, onChangeSelec
       abortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (!signal) return;
+    const stop = () => {
+      abortRef.current?.abort();
+      onDone?.("подбор кодов остановлен");
+    };
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
+    return () => signal.removeEventListener("abort", stop);
+  }, [signal, onDone]);
 
   useEffect(() => {
     customPrompts = custom;
@@ -139,6 +155,7 @@ export const ProductCodesModal: FC<Props> = ({ products, onRemove, onChangeSelec
     });
 
   const run = async () => {
+    if (signal?.aborted) return;
     const controller = new AbortController();
     abortRef.current = controller;
     setFatal(null);
@@ -168,6 +185,7 @@ export const ProductCodesModal: FC<Props> = ({ products, onRemove, onChangeSelec
             },
             controller.signal,
           );
+          if (controller.signal.aborted || signal?.aborted) return;
           total += result.requests;
           // Коды — на сам узел: они сохраняются с графом, а у общих
           // названий («Двигатель») только там и живут. Не нашлось — прежний
@@ -212,6 +230,11 @@ export const ProductCodesModal: FC<Props> = ({ products, onRemove, onChangeSelec
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, products.length) }, worker));
     if (controller.signal.aborted) return;
     setPhase("done");
+    onDone?.(
+      found
+        ? `коды определены для ${found} ${plural(found, "продукта", "продуктов", "продуктов")} из ${products.length} (запросов к модели — ${total}); они в «Промышленном знании» узлов`
+        : `коды не определены ни для одного из ${products.length} (запросов к модели — ${total})`,
+    );
     if (found) {
       showToast(
         "success",
@@ -225,6 +248,15 @@ export const ProductCodesModal: FC<Props> = ({ products, onRemove, onChangeSelec
     abortRef.current?.abort();
     setPhase("done");
   };
+
+  // Автопилот чата: подбор — сам, как «Получить коды», когда пришли промпты
+  // по умолчанию (без них сервер подставит свои — но правку видно не было бы).
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!autoStart || autoStarted.current || defaults === undefined || phase !== "idle" || !products.length) return;
+    autoStarted.current = true;
+    void run();
+  });
 
   const running = phase === "running";
 

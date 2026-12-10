@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FC } from "react";
+import { useEffect, useMemo, useRef, useState, type FC } from "react";
 import type { DirectionTabProps } from "./types";
 import { StepPreviewModal } from "./StepPreviewModal";
 import { MarkdownEditor } from "../markdown-editor";
@@ -37,6 +37,7 @@ import {
 import styles from "./FlowPanel.module.css";
 import wiz from "./StepWizard.module.css";
 import { readableReason } from "../../store/middleware/failureText";
+import { autoStepActive, finishAutoStep, reportAutoStage, takeAutoWebSearch } from "./stepAutopilot";
 import { isOwnBaseSource } from "../../utils/sourceOrigin";
 import { EndUseCheck } from "./EndUseCheck";
 import { plural } from "../../utils/plural";
@@ -89,6 +90,7 @@ type StepByStepContentProps = Pick<
   | "isAlternativeNode"
   | "altDescription"
   | "stageOverride"
+  | "autoUntil"
 >;
 
 export const StepByStepContent: FC<StepByStepContentProps> = ({
@@ -133,6 +135,7 @@ export const StepByStepContent: FC<StepByStepContentProps> = ({
   onChangeStepAggregatedText,
 
   isAlternativeNode = false,
+  autoUntil,
   altDescription,
   stageOverride,
 }) => {
@@ -190,11 +193,14 @@ export const StepByStepContent: FC<StepByStepContentProps> = ({
         : [],
     [stepAggregatedText, direction, stepLineage, productName],
   );
-  // «Достаточность данных» обобщения v4 — пометка «частично» в превью.
+  // Клиент показывает причину остановки до запроса на построение.
   const aggregateSufficiency = useMemo(
     () => stepSufficiency(stepAggregatedText ?? ""),
     [stepAggregatedText],
   );
+  const evidenceGap = aggregateSufficiency === "unresolved"
+    ? "источники не подтверждают производственный шаг. Дополните источники и обобщите заново."
+    : null;
   const hasSteps = stepChainStepCount > 0;
   const buildNeedsSources = stepChainStatus === "needs-sources";
   const showPreview =
@@ -443,6 +449,81 @@ export const StepByStepContent: FC<StepByStepContentProps> = ({
       aiModel,
     );
   };
+
+  // ── Автопилот (просьба чата, stepAutopilot.ts): экраны — сами ──
+  // На каждом экране один ход, как кнопкой: обобщить источники, построить
+  // шаг. На превью — остановиться (решает человек) или, в автопилоте,
+  // добавить шаг (StepPreviewModal). Ошибка этапа или тупик — итог «не
+  // вышло» с причиной: чат скажет её человеку, а не будет крутиться.
+  const autoDid = useRef({ aggregate: false, build: false, force: false });
+  useEffect(() => {
+    if (!autoUntil || !autoStepActive()) return;
+    const fail = (error: string) => finishAutoStep({ status: "failed", error });
+    if (sourcesLoading) return reportAutoStage("поиск источников");
+    if (aggregateLoading) return reportAutoStage("обобщение источников");
+    if (buildLoading) return reportAutoStage("построение шага");
+    // «Найди источники»: шаг не строим. Источники уже были, а просили
+    // интернет — добираем моделью, как «Добрать через модель».
+    if (autoUntil === "sources") {
+      if (stepSourcesError) return fail(`источники не найдены: ${readableReason(stepSourcesError)}`);
+      if (takeAutoWebSearch()) {
+        reportAutoStage("поиск источников в интернете");
+        return handleFetchSources();
+      }
+      if (!stepSources.length) return fail("источников не нашлось");
+      finishAutoStep({
+        status: "sources",
+        sourcesCount: stepSources.length,
+        sources: stepSources.map((s) => String(s.title || s.url || "").trim()).filter(Boolean).slice(0, 8),
+      });
+      return;
+    }
+    if (stepAggregateError) return fail(`обобщение: ${readableReason(stepAggregateError)}`);
+    if (autoUntil !== "aggregate" && hasValidAggregate && !showSourcesStage && evidenceGap) {
+      finishAutoStep({ status: "needs-evidence", error: evidenceGap });
+      return;
+    }
+    if (stepBuildError) return fail(`построение: ${readableReason(stepBuildError)}`);
+    if (showPreview) {
+      if (autoUntil === "preview") finishAutoStep({ status: "preview" });
+      // Мастер вернулся к уже построенному шагу: обобщение давно есть, и
+      // альтернативы по нему уже на графе.
+      else if (autoUntil === "aggregate") finishAutoStep({ status: "aggregate" });
+      else reportAutoStage("проверка и добавление шага");
+      return;
+    }
+    if (buildNeedsSources) {
+      // Источников не хватило на следующий шаг от новых продуктов, но этот
+      // построен — как «Построить шаг всё равно».
+      if (pendingStep && !autoDid.current.force) {
+        autoDid.current.force = true;
+        onForceStepPreview?.();
+        return;
+      }
+      return fail("источников не хватило для нового шага — доберите их в мастере");
+    }
+    if (stepNeedsSources) return fail("обобщению не хватило источников — доберите их в мастере");
+    // «Альтернативы»: обобщение есть — по нему на граф встали фиолетовые
+    // варианты (Flow, createStepAlternativeNodes), шаг не строим.
+    if (autoUntil === "aggregate" && hasValidAggregate && !showSourcesStage) {
+      finishAutoStep({ status: "aggregate" });
+      return;
+    }
+    if (showAggregateStage) {
+      if (aggregateFoundNothing) {
+        return fail(direction === "down" ? "в источниках не нашлось, что делают из продукта" : "в источниках не нашлось, из чего его делают");
+      }
+      if (!autoDid.current.build && !stepBuiltFromAggregate) {
+        autoDid.current.build = true;
+        handleBuild();
+      }
+      return;
+    }
+    if (showSourcesStage && !autoDid.current.aggregate && selectedStepSources.length) {
+      autoDid.current.aggregate = true;
+      handleAggregate();
+    }
+  });
 
   // ── Alternative node: simplified flow ──
   if (isAlternativeNode) {
@@ -1025,7 +1106,14 @@ export const StepByStepContent: FC<StepByStepContentProps> = ({
             </div>
           )}
 
-          {aggregateFoundNothing && (
+          {evidenceGap && <div className={styles.warningText}>{evidenceGap}</div>}
+          {aggregateSufficiency === "partial" && !aggregateFoundNothing && (
+            <div className={styles.warningText}>
+              Состав шага подтверждён частично. На граф попадут продукты, перечисленные в обобщении.
+            </div>
+          )}
+
+          {aggregateFoundNothing && !evidenceGap && (
             <div className={styles.warningText}>
               {direction === "up"
                 ? `Обобщение не нашло в источниках, из чего получают «${productName}»: «Из чего производят» пусто. По такому тексту шаг не строим — сырьё пришлось бы придумывать. Вернитесь к источникам, доберите их через модель и обобщите заново — или впишите сырьё в текст выше.`
@@ -1075,7 +1163,8 @@ export const StepByStepContent: FC<StepByStepContentProps> = ({
                 buildLoading ||
                 isBuildPromptEmpty ||
                 stepBuiltFromAggregate ||
-                aggregateFoundNothing
+                aggregateFoundNothing ||
+                !!evidenceGap
               }
               className={`${wiz.primary} ${buildLoading ? wiz.primaryBusy : ""}`}
             >
@@ -1165,7 +1254,13 @@ export const StepByStepContent: FC<StepByStepContentProps> = ({
           inline
           outcome={pendingStepOutcome}
           sufficiency={aggregateSufficiency}
-          onAccept={(filteredStep) => onAcceptStep?.(undefined, filteredStep)}
+          autoAccept={autoUntil === "add"}
+          onAccept={(filteredStep) => {
+            onAcceptStep?.(undefined, filteredStep);
+            if (autoUntil && autoStepActive()) {
+              finishAutoStep({ status: "added", partial: aggregateSufficiency === "partial" });
+            }
+          }}
           // Перестроение тем же путём, что и «Построить шаг»: с текущим
           // промптом и выбранными провайдером/моделью.
           onRetry={() => handleBuild()}

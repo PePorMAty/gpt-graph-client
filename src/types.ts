@@ -4,6 +4,7 @@ import type {
   ProductCard,
   TechnologySource,
 } from "./store/types";
+import type { ProcessFact } from "./utils/processFacts";
 
 /* ====== DATA STRUCTURE FROM SERVER ====== */
 
@@ -20,6 +21,8 @@ export interface CodeOverride {
 export interface CustomNodeData {
   label: string;
   description?: string;
+  /** Ручные отметки о подтверждении отдельных фактов преобразования. */
+  processFacts?: ProcessFact[];
   /**
    * Собственный идентификатор продукта.
    *

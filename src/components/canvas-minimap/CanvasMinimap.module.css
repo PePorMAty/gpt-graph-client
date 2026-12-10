@@ -1,10 +1,39 @@
 /* Мини-карта полотна: скругление и тень как у остальных плавающих панелей. */
 
-.panel {
+.dock {
   position: absolute;
   left: var(--s-4);
-  bottom: var(--s-4);
+  bottom: 0;
   z-index: var(--z-canvas-ui);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-2);
+}
+
+.collapse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 28px;
+  padding: 0;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-bottom: 0;
+  border-radius: var(--r-sm) var(--r-sm) 0 0;
+  color: var(--c-text-soft);
+  box-shadow: var(--sh-xs);
+  cursor: pointer;
+}
+
+.collapse:hover {
+  border-color: var(--c-border-strong);
+  color: var(--c-text);
+}
+
+.panel {
+  position: relative;
   width: calc(260 * var(--u));
   height: calc(180 * var(--u));
   background: var(--c-surface);
