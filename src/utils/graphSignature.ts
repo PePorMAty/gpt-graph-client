@@ -6,7 +6,7 @@ import type { CustomNode } from "../types";
  * текущий граф с последним сохранением.
  *
  * Учитываем только то, что реально попадает в сейв и что видит пользователь:
- * состав узлов, их подписи, описания и позиции, состав связей. Позиции
+ * состав узлов, их подписи, описания, подтверждения и позиции, состав связей. Позиции
  * округляем до целого — микросдвиги при перетаскивании не должны помечать
  * граф изменённым. Служебные поля (статусы запросов, бейджи, подсветка) в
  * слепок не входят: они меняются сами по себе и «грязным» граф не делают.
@@ -22,6 +22,7 @@ export function graphSignature(nodes: CustomNode[], edges: Edge[]): string {
         String(d.description ?? "").length,
         Math.round(n.position?.x ?? 0),
         Math.round(n.position?.y ?? 0),
+        ...(Array.isArray(d.processFacts) && d.processFacts.length ? [hash(JSON.stringify(d.processFacts))] : []),
       ].join("~");
     })
     .sort()

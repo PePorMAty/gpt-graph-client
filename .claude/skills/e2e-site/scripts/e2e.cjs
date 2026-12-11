@@ -276,6 +276,17 @@ async function handleApi(route) {
       // Список файлов — ответы по очереди: шаг за шагом цепочки.
       const entry = canned[url.pathname];
       const file = Array.isArray(entry) ? entry.shift() : entry;
+      // Ответ, который зависит от запроса (id узлов графа сценария, поток
+      // NDJSON чата), — функция сценария: (request) → { body, contentType? }.
+      if (typeof file === "function") {
+        stats.model.canned++;
+        const r = await file(req);
+        return route.fulfill({
+          status: r.status ?? 200,
+          contentType: r.contentType ?? "application/json",
+          body: typeof r.body === "string" ? r.body : JSON.stringify(r.body),
+        });
+      }
       if (file) {
         stats.model.canned++;
         const body = JSON.parse(fs.readFileSync(path.resolve(SKILL, file), "utf8"));
@@ -338,7 +349,10 @@ function serveStatic(route) {
 
   const { chromium } = require("playwright");
   const proxy = process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY } : undefined;
-  const browser = await chromium.launch(proxy ? { proxy } : {});
+  // Язык UTF-8: без него Chromium в контейнере (LANG не задан) скачивает
+  // файлы с русским именем как «download» (отчёт чата — «Фенол — отчёт.md»).
+  const env = { ...process.env, LANG: process.env.LANG || "C.UTF-8" };
+  const browser = await chromium.launch({ ...(proxy ? { proxy } : {}), env });
   const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
   const page = await context.newPage();
   if (opts.site === "local") {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FC } from "react";
+import { useEffect, useMemo, useRef, useState, type FC } from "react";
 import type { BuildDirection, TechnologySource } from "../../store/types";
 import type { DirectionTabProps, FlowPanelProps } from "./types";
 import { StepByStepContent } from "./StepByStepContent";
@@ -28,6 +28,19 @@ import {
   PencilIcon,
 } from "../icons";
 
+import {
+  lastBuildDirection,
+  setLastBuildDirection,
+  takeForcedBuildDirection,
+} from "./buildDirection";
+import {
+  attachAutoHost,
+  autoStepActive,
+  finishAutoStep,
+  reportAutoStage,
+  takeAutoWebSearch,
+  type AutoStepUntil,
+} from "./stepAutopilot";
 import styles from "./FlowPanel.module.css";
 import wiz from "./StepWizard.module.css";
 import { AiModelSelect } from "../ai-model-select";
@@ -71,6 +84,7 @@ const DirectionContent: FC<DirectionTabProps> = ({
 
   isBuildContext,
   stageOverride,
+  autoUntil,
   stepChainStatus,
   stepChainError,
   stepChainStepCount,
@@ -248,6 +262,7 @@ const DirectionContent: FC<DirectionTabProps> = ({
           onChangeStepAggregatedText={onChangeStepAggregatedText}
           isAlternativeNode={isAlternativeNode}
           altDescription={altDescription}
+          autoUntil={autoUntil}
         />
       )}
 
@@ -733,14 +748,6 @@ function wizardStepOf(tab: DirectionTabProps): WizardStep {
   return 1;
 }
 
-/**
- * Направление, выбранное в мастере последним, — по продукту.
- *
- * Живёт вне компонента: мастер размонтируется вместе с окном, а вернуться
- * человек хочет туда, откуда ушёл.
- */
-const lastDirection = new Map<string, BuildDirection>();
-
 /** Идёт ли по направлению запрос: поиск, обобщение или построение. */
 function isBusy(tab: DirectionTabProps): boolean {
   return (
@@ -771,7 +778,10 @@ function resumeDirection(
   upTab: DirectionTabProps,
   downTab: DirectionTabProps,
 ): BuildDirection | null {
-  const remembered = lastDirection.get(productName) ?? null;
+  // Просьба чата («Построить шаг вниз от «Фенол»») — главнее остального.
+  const forced = takeForcedBuildDirection(productName);
+  if (forced) return forced;
+  const remembered = lastBuildDirection(productName);
   const upBusy = isBusy(upTab);
   const downBusy = isBusy(downTab);
   if (upBusy !== downBusy) return upBusy ? "up" : "down";
@@ -789,12 +799,16 @@ function resumeDirection(
 // PanelBuildView — мастер построения шага.
 // Экран 1 — направление, дальше существующий DirectionContent.
 // ─────────────────────────────────────────────────
+/** Задание автопилота для мастера (stepAutopilot.ts). */
+type AutoStep = { direction: "up" | "down"; until: AutoStepUntil } | null;
+
 const PanelBuildViewInner: FC<{
   productName: string;
   downTab: DirectionTabProps;
   upTab: DirectionTabProps;
   onBack?: () => void;
-}> = ({ productName, downTab, upTab, onBack }) => {
+  auto?: AutoStep;
+}> = ({ productName, downTab, upTab, onBack, auto = null }) => {
   // Направление выбирается один раз, при открытии окна: дальше его меняет
   // только человек.
   const [dir, setDir] = useState<BuildDirection | null>(() =>
@@ -836,7 +850,7 @@ const PanelBuildViewInner: FC<{
   const chooseDirection = (value: BuildDirection) => {
     setDir(value);
     setBackTo(null);
-    lastDirection.set(productName, value);
+    setLastBuildDirection(productName, value);
   };
 
   // ── Источники из базы сервера: разделы документов, загруженных людьми ──
@@ -920,6 +934,11 @@ const PanelBuildViewInner: FC<{
       tab.onMergeBaseSources?.(base.sources);
       return;
     }
+    searchWithModel();
+  };
+
+  /** Поиск источников моделью в интернете — с настройками первого экрана. */
+  const searchWithModel = () => {
     const allowedDomains = parseDomainsInput(search.domainsText);
     tab.onFetchStepSources?.({
       maxItems: search.maxItems,
@@ -928,6 +947,30 @@ const PanelBuildViewInner: FC<{
       ...getAiRequestFields({ stage: "search" }),
     });
   };
+
+  // ── Автопилот (просьба чата): первый экран проходим сами ──
+  // Направление задано заданием; дальше — то же, что кнопка «К источникам
+  // из базы» / «Найти источники», когда база проверена и промпт поиска
+  // пришёл. Остальные экраны ведёт StepByStepContent.
+  const autoOn = !!auto && auto.direction === dir;
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!autoOn || !showIntro || autoStarted.current || !autoStepActive()) return;
+    if (tab.stepSourcesError && !searching) {
+      finishAutoStep({ status: "failed", error: `источники не найдены: ${readableReason(tab.stepSourcesError)}` });
+      return;
+    }
+    if (searching || baseChecking || (!offerBase && !introGoesForward && isSrcPromptEmpty)) return;
+    autoStarted.current = true;
+    reportAutoStage(offerBase ? "источники из базы" : "поиск источников");
+    // «Поищи в интернете» — моделью, даже если в базе есть разделы.
+    if (!isSrcPromptEmpty && takeAutoWebSearch()) searchWithModel();
+    else startSearch();
+  });
+  // Мастер ведёт задание — пока он на месте. Закрыли посреди задания —
+  // решать за человека нельзя: attachAutoHost снимет задание.
+  const hasAuto = !!auto;
+  useEffect(() => (hasAuto ? attachAutoHost() : undefined), [hasAuto]);
 
   return (
     <div className={wiz.pane}>
@@ -950,6 +993,7 @@ const PanelBuildViewInner: FC<{
                 type="button"
                 className={`${wiz.dir} ${dir === d.value ? wiz.dirOn : ""}`}
                 onClick={() => chooseDirection(d.value)}
+                aria-pressed={dir === d.value}
               >
                 <span className={wiz.dirIcon}>{d.icon}</span>
                 <span className={wiz.dirText}>
@@ -1115,6 +1159,7 @@ const PanelBuildViewInner: FC<{
             key={dir ?? "down"}
             {...tab}
             stageOverride={shown === 2 ? 2 : undefined}
+            autoUntil={autoOn ? auto?.until : undefined}
             // Шаг принят — окно закрывается. Держать его открытым незачем:
             // построенное уже на полотне, а мастер показывал бы первый экран
             // так, будто ничего не произошло.
@@ -1135,11 +1180,12 @@ const PanelBuildViewInner: FC<{
  * Обёртка нужна ради настроек поиска: они общие у первого и второго экранов,
  * а оба лежат внутри. Провайдер поэтому стоит НАД мастером, а не в нём.
  */
-const PanelBuildView: FC<{
+export const PanelBuildView: FC<{
   productName: string;
   downTab: DirectionTabProps;
   upTab: DirectionTabProps;
   onBack?: () => void;
+  auto?: AutoStep;
 }> = (props) => (
   <StepSearchSettingsProvider>
     <PanelBuildViewInner {...props} />

@@ -1,15 +1,17 @@
 .bar {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: var(--s-2);
   flex: 0 0 auto;
-  min-height: var(--h-toolbar);
-  /* Справа резервируем место под рельс инструментов холста, слева — под
-     открытую боковую панель (её ширину каркас кладёт в --panel-offset). */
-  padding: var(--s-3) 60px var(--s-3)
+  /* Справа резервируем место под рельс инструментов холста (а с открытым
+     чатом — и под него: --toolbar-right во Flow), слева — под открытую
+     боковую панель (её ширину каркас кладёт в --panel-offset). */
+  padding: 0 var(--toolbar-right, 60px) var(--s-3)
     calc(var(--s-4) + var(--panel-offset, 0px));
-  flex-wrap: wrap;
-  transition: padding-left var(--t-base) var(--ease);
+  transition:
+    padding-left var(--t-base) var(--ease),
+    padding-right var(--t-base) var(--ease);
   background: transparent;
   /* Полоса растянута на всю ширину холста, но событий не ловит: иначе в
      верхней части полотна не работали ни клик по узлу, ни выделение рамкой —
@@ -20,7 +22,15 @@
   z-index: var(--z-canvas-ui);
 }
 
-.bar > * {
+.controls:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.bar > button,
+.controls > * {
   pointer-events: auto;
 }
 
@@ -41,6 +51,19 @@
   box-shadow: var(--sh-xs);
   transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
     background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+
+.collapse {
+  justify-content: center;
+  width: 36px;
+  height: 28px;
+  padding: 0;
+  border-top: 0;
+  border-radius: 0 0 var(--r-sm) var(--r-sm);
+}
+
+.expandedArrow {
+  transform: rotate(180deg);
 }
 
 .chip:hover:not(:disabled) {
