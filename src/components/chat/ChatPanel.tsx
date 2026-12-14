@@ -60,6 +60,7 @@ import {
 } from "./chatStore";
 import { executeProposal, NOT_ACTIONS, UNDOABLE, type AppStore, type ProposalOutcome } from "./chatRunner";
 import { canUndo, forgetUndo, getUndoVersion, rememberBefore, subscribeUndo, takeBefore } from "./chatUndo";
+import { showNodes } from "./chatActions";
 import { setGraphData } from "../../store/slices/gptSlice";
 import { pushHistory } from "../../store/slices/historySlice";
 import styles from "./ChatPanel.module.css";
@@ -438,6 +439,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
               role: "assistant",
               mode: runMode,
               content: runMode === "info" ? informationalReply(content) : content,
+              graphProducts: done.graphProducts,
               tools: done.tools.map((t) => t.summary),
               proposals: done.proposals,
               requests: done.usage.requests,
@@ -710,6 +712,19 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
               <div className={styles.markdown}>
                 <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents} disallowedElements={["img"]}>{m.content}</ReactMarkdown>
               </div>
+              {!!m.graphProducts?.length && (
+                <div className={styles.graphProducts}>
+                  <span>На графе</span>
+                  {m.graphProducts.map(({ id, label }) => (
+                    <a key={id} href={"#graph-node-" + encodeURIComponent(id)} onClick={(event) => {
+                      event.preventDefault();
+                      const node = store.getState().graph.data.nodes.find((item) => item.id === id && item.type === "product");
+                      if (node) showNodes([id]);
+                      else showToast("info", `Узла «${label}» больше нет на полотне.`);
+                    }}>{label}</a>
+                  ))}
+                </div>
+              )}
               {mode === "auto" && m.proposals?.map((p, i) => {
                 // Индекс — номер в ответе (closed хранит номера), поэтому
                 // незнакомое предложение пропускается здесь, а не фильтром.

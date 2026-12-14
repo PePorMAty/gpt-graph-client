@@ -287,7 +287,7 @@ const savedGraphsSlice = createSlice({
       // ---- UPDATE (перезапись содержимого) ----
       .addCase(updateSavedGraphThunk.fulfilled, (state, action) => {
         const meta = action.payload;
-        state.list = state.list.map((g) => (g.id === meta.id ? meta : g));
+        state.list = state.list.map((g) => (g.id === meta.id ? { ...g, ...meta } : g));
         if (state.openedGraphId === meta.id && typeof meta.version === "number") {
           state.openedGraphVersion = meta.version;
         }
@@ -304,7 +304,7 @@ const savedGraphsSlice = createSlice({
       // ---- RENAME ----
       .addCase(renameSavedGraphThunk.fulfilled, (state, action) => {
         const meta = action.payload;
-        state.list = state.list.map((g) => (g.id === meta.id ? meta : g));
+        state.list = state.list.map((g) => (g.id === meta.id ? { ...g, ...meta } : g));
         if (state.openedGraphId === meta.id) {
           state.openedGraphName = meta.name;
         }
@@ -319,7 +319,7 @@ const savedGraphsSlice = createSlice({
       .addCase(updateGraphDescriptionThunk.fulfilled, (state, action) => {
         const { meta, description } = action.payload;
         const merged: SavedGraphMeta = { ...meta, description };
-        state.list = state.list.map((g) => (g.id === merged.id ? merged : g));
+        state.list = state.list.map((g) => (g.id === merged.id ? { ...g, ...merged } : g));
         if (state.selectedGraphId === merged.id && state.selectedGraph) {
           state.selectedGraph.meta.description = description;
         }

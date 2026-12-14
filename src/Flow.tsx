@@ -851,7 +851,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   );
   // Единый флаг «только чтение»: шар-ссылка ИЛИ включённый режим просмотра
   const readOnly = sharedView || pilotReadOnly;
-  const chatAvailable = !sharedView && (viewerGraph || (!readOnly && !pilotGraph));
+  const chatAvailable = !sharedView && (viewerGraph || !readOnly);
   // Структурные правки заблокированы: просмотр или «только продукты» (там
   // рёбра синтетические, в store их нет). «Фокус» — тоже проекция, но его
   // узлы и рёбра — настоящие из store: правки идут в полный граф, и
@@ -3893,7 +3893,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
           Живёт вне <ReactFlow>, чтобы её клики не доходили до полотна. */}
       {data.nodes.length > 0 && <CanvasMinimap nodes={baseFlowNodes} />}
       {chatOpen && chatAvailable && (
-        <ChatPanel onClose={closeChat} selectedNodeId={selectedNodeId} readOnly={readOnly} />
+        <ChatPanel onClose={closeChat} selectedNodeId={selectedNodeId} readOnly={readOnly || pilotGraph} />
       )}
       {codesPick !== null && !codesModal && (
         <CodesPickBar

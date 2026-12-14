@@ -27,6 +27,7 @@ type FoundSources = { count: number; titles: string[]; refs?: SourceReference[] 
 export interface ChatGraphSlice {
   name: string;
   graphTruncated: boolean;
+  totals: { products: number; transformations: number; alternatives: number };
   /**
    * sources — что мастер шага уже нашёл (база ИТС и интернет): человек видит
    * это на графе и спрашивает «что за источники нашлись» (20.11), а база
@@ -210,7 +211,9 @@ export function buildChatSlice(
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const productNodes = nodes.filter((n) => n.type === "product" && onGraph(n) && labelOf(n));
   const transformationNodes = nodes.filter((n) => n.type === "transformation" && onGraph(n) && labelOf(n));
-  let graphTruncated = productNodes.length > CHAT_SLICE_LIMITS.products || transformationNodes.length > CHAT_SLICE_LIMITS.transformations;
+  const alternativeNodes = nodes.filter((n) => n.type === "transformation" && !onGraph(n) && labelOf(n));
+  const totals = { products: productNodes.length, transformations: transformationNodes.length, alternatives: alternativeNodes.length };
+  let graphTruncated = totals.products > CHAT_SLICE_LIMITS.products || totals.transformations > CHAT_SLICE_LIMITS.transformations || totals.alternatives > CHAT_SLICE_LIMITS.alternatives;
   let withSources = 0;
   const products = productNodes
     .slice(0, CHAT_SLICE_LIMITS.products)
@@ -261,8 +264,7 @@ export function buildChatSlice(
       };
     });
   // Вариант вниз стоит после продукта (продукт → вариант), вверх — перед ним.
-  const alternatives = nodes
-    .filter((n) => n.type === "transformation" && !onGraph(n) && labelOf(n))
+  const alternatives = alternativeNodes
     .slice(0, CHAT_SLICE_LIMITS.alternatives)
     .map((n) => {
       const from = uniq(edges.filter((e) => e.target === n.id).map((e) => productLabel(e.source)));
@@ -280,6 +282,7 @@ export function buildChatSlice(
   return {
     name,
     graphTruncated,
+    totals,
     products,
     transformations,
     alternatives,

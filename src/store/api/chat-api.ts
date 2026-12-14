@@ -8,7 +8,7 @@
 
 import type { ChatGraphSlice } from "../../utils/chatSlice";
 
-type NodeRef = { id: string; label: string };
+export type NodeRef = { id: string; label: string };
 
 /**
  * Предложения модели — карточки с кнопкой; граф меняет человек. Каждое
@@ -152,6 +152,7 @@ export interface ChatTool {
 export interface ChatDone {
   type: "done";
   reply: string;
+  graphProducts?: NodeRef[];
   proposals: ChatProposal[];
   tools: ChatTool[];
   usage: { requests: number; tokens: number };

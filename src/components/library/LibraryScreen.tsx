@@ -88,12 +88,15 @@ export const LibraryScreen = () => {
   const selectedGraph = selectedRevision === revision ? cachedGraph : null;
   const list = listRevision === revision ? savedList : [];
   const mine = list.filter((graph) => graph.pilotRole === "owner");
-  const shared = list.filter((graph) => graph.pilotRole === "editor" || graph.pilotRole === "viewer");
+  const shared = list.filter((graph) => graph.shared || graph.pilotRole === "editor" || graph.pilotRole === "viewer");
   const activeScope = scope ?? (mine.length || !shared.length ? "mine" : "shared");
   const visibleList = activeScope === "mine" ? mine : shared;
 
   useEffect(() => {
-    dispatch(fetchSavedGraphsThunk());
+    const refresh = () => { void dispatch(fetchSavedGraphsThunk()); };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
   }, [dispatch]);
 
   // Выбор графа в списке — только подгрузка сведений для карточки.
@@ -315,7 +318,11 @@ export const LibraryScreen = () => {
       <GraphList
         items={visibleList}
         scope={activeScope}
-        onScopeChange={(next) => { setScope(next); setSelectedId(null); }}
+        onScopeChange={(next) => {
+          setScope(next);
+          setSelectedId(null);
+          if (next === "shared") void dispatch(fetchSavedGraphsThunk());
+        }}
         selectedId={selectedId}
         onSelect={setSelectedId}
         onRename={setRenameTarget}

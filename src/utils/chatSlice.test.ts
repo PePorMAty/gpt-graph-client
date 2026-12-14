@@ -45,6 +45,15 @@ describe("срез графа для чата", () => {
     expect(lone.selectedLabel).toBe("Бензол");
   });
 
+  it("считает добавленные продукты за пределами среза", () => {
+    const many = Array.from({ length: CHAT_SLICE_LIMITS.products }, (_, i) => node(`p${i}`, "product", `Позиция ${i}`));
+    const before = buildChatSlice(many, []);
+    const after = buildChatSlice([...many, node("extra", "product", "Кумол")], []);
+    expect(after.products).toHaveLength(before.products.length);
+    expect(after.totals.products).toBe(before.totals.products + 1);
+    expect(after.graphTruncated).toBe(true);
+  });
+
   it("альтернативы шага — не преобразования графа, а свой список: у какого продукта и куда", () => {
     const withAlt = [
       ...nodes,

@@ -6,13 +6,14 @@
 // localStorage может быть недоступен (приватный режим, переполнен) — тогда
 // разговор живёт до перезагрузки страницы, чат работает.
 
-import type { ChatMode, ChatProposal } from "../../store/api/chat-api";
+import type { ChatMode, ChatProposal, NodeRef } from "../../store/api/chat-api";
 
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
   mode?: ChatMode;
+  graphProducts?: NodeRef[];
   /** Что модель смотрела — строки для человека. */
   tools?: string[];
   proposals?: ChatProposal[];

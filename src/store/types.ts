@@ -148,6 +148,7 @@ export interface CreateGraphArgs {
 export interface SavedGraphMeta {
   id: string;
   pilotRole?: GraphRole;
+  shared?: boolean;
   name: string;
   createdAt: string;
   /** Время последнего обновления/переименования (ISO). Может отсутствовать у старых сейвов. */
