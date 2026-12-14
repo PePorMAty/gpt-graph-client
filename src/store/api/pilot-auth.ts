@@ -126,13 +126,29 @@ export async function listPilotGraphs(): Promise<PilotGraph[]> {
 }
 
 export async function inviteToPilotGraph(graphId: string, email: string, role: "editor" | "viewer") {
-  const { invite } = await authorizedCall<{ invite: string }>("invites", { graphId, email, role });
+  const { invite, notified } = await authorizedCall<{ invite: string; notified?: boolean }>("invites", { graphId, email, role });
+  if (notified) return { link: null };
   const link = new URL(import.meta.env.BASE_URL, window.location.origin);
   link.hash = new URLSearchParams({ invite }).toString();
-  return link.href;
+  return { link: link.href };
 }
 
 export const acceptPilotInvite = (invite: string) => authorizedCall<void>("accept-invite", { invite });
+
+export type InviteNotification = {
+  id: string;
+  graphName: string;
+  senderName: string;
+  role: "editor" | "viewer";
+  createdAt: string;
+  status: "pending" | "accepted" | "expired";
+};
+
+export async function listInviteNotifications() {
+  return (await authorizedCall<{ data: InviteNotification[] }>("invite-notifications")).data;
+}
+
+export const acceptInviteNotification = (id: string) => authorizedCall<void>(`invite-notifications/${encodeURIComponent(id)}/accept`, {});
 
 export type GraphMember = { id: string; name: string; email: string; role: GraphRole };
 

@@ -106,8 +106,17 @@
   margin: 0;
   padding: var(--s-1);
   list-style: none;
+}
+
+.feed {
   max-height: 340px;
   overflow-y: auto;
+}
+
+.sectionTitle {
+  margin: var(--s-2) var(--s-4) 0;
+  font-size: var(--fs-sm);
+  color: var(--c-text-muted);
 }
 
 .item {

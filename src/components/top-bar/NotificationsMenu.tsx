@@ -1,10 +1,13 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useDismiss } from "../../hooks/useDismiss";
 import { useGoToNode } from "../../hooks/useGoToNode";
-import { useAppSelector } from "../../store/hooks";
+import { useAppDispatch, useAppSelector } from "../../store/hooks";
+import { acceptInviteNotification, getPilotSession, listInviteNotifications, usePilotSession, type InviteNotification } from "../../store/api/pilot-auth";
+import { fetchSavedGraphsThunk } from "../../store/slices/savedGraphSlice";
 import {
   clearNotificationHistory,
+  showToast,
   useNotificationHistory,
 } from "../toast/toastStore";
 import {
@@ -14,6 +17,7 @@ import {
   setSoundVolume,
 } from "../toast/chime";
 import { BellIcon } from "../icons";
+import { Button } from "../ui/Button";
 import styles from "./NotificationsMenu.module.css";
 
 function formatTime(iso: string): string {
@@ -35,6 +39,56 @@ export const NotificationsMenu = () => {
   const [volume, setVolume] = useState(getSoundVolume);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const dispatch = useAppDispatch();
+  const { user, revision } = usePilotSession();
+  const userId = user?.id;
+  const [inbox, setInbox] = useState<{ revision: number; items: InviteNotification[]; failed: boolean } | null>(null);
+  const [acceptingId, setAcceptingId] = useState<string | null>(null);
+  const requestId = useRef(0);
+  const currentInbox = userId && inbox?.revision === revision ? inbox : null;
+  const invites = currentInbox?.items ?? [];
+
+  const refreshInvites = useCallback(async () => {
+    if (!userId) return;
+    const request = ++requestId.current;
+    const isCurrent = () => getPilotSession().revision === revision && request === requestId.current;
+    try {
+      const items = await listInviteNotifications();
+      if (isCurrent()) setInbox({ revision, items, failed: false });
+    } catch {
+      if (isCurrent()) setInbox((previous) => ({ revision, items: previous?.revision === revision ? previous.items : [], failed: true }));
+    }
+  }, [revision, userId]);
+
+  useEffect(() => {
+    if (!userId) return;
+    const refresh = () => { if (!document.hidden) void refreshInvites(); };
+    refresh();
+    const timer = window.setInterval(refresh, 15_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      requestId.current++;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [refreshInvites, userId]);
+
+  const accept = async (id: string) => {
+    setAcceptingId(id);
+    try {
+      await acceptInviteNotification(id);
+      if (getPilotSession().revision !== revision) return;
+      void dispatch(fetchSavedGraphsThunk());
+      showToast("success", "Приглашение принято. Граф доступен в «Совместных».");
+    } catch (error) {
+      if (getPilotSession().revision === revision) {
+        showToast("error", error instanceof Error ? error.message : "Не удалось принять приглашение.");
+      }
+    } finally {
+      if (getPilotSession().revision === revision) void refreshInvites();
+      setAcceptingId(null);
+    }
+  };
 
   const history = useNotificationHistory();
   const close = useCallback(() => setOpen(false), []);
@@ -49,8 +103,10 @@ export const NotificationsMenu = () => {
   // графа счёт по длине переставал зажигать точку.
   const [seenUpTo, setSeenUpTo] = useState(0);
   const unread = history.filter((r) => r.id > seenUpTo).length;
+  const pendingInvites = invites.filter(({ status }) => status === "pending").length;
 
   const toggleOpen = () => {
+    if (!open) void refreshInvites();
     setOpen((v) => {
       if (!v) setSeenUpTo(Math.max(seenUpTo, ...history.map((r) => r.id)));
       return !v;
@@ -64,12 +120,12 @@ export const NotificationsMenu = () => {
         className={`${styles.trigger} ${open ? styles.triggerOpen : ""}`}
         onClick={toggleOpen}
         aria-label={
-          unread ? `Уведомления: новых ${unread}` : "Уведомления"
+          pendingInvites ? `Уведомления: приглашений ${pendingInvites}` : unread ? `Уведомления: новых ${unread}` : "Уведомления"
         }
         aria-expanded={open}
       >
         <BellIcon size={18} />
-        {unread > 0 && <span className={styles.dot} aria-hidden />}
+        {(unread > 0 || pendingInvites > 0) && <span className={styles.dot} aria-hidden />}
       </button>
 
       {open && (
@@ -137,61 +193,85 @@ export const NotificationsMenu = () => {
             </div>
           )}
 
-          {history.length === 0 ? (
-            <div className={styles.empty}>
-              Здесь появятся результаты запросов по этому графу: поиск
-              источников, обобщение, построение шагов. По уведомлению о продукте
-              можно перейти к его узлу.
-            </div>
-          ) : (
-            <ul className={styles.list}>
-              {history.map((item) => {
-                // Узел, о котором уведомление, — если он ещё на полотне.
-                const target =
-                  item.target && nodeIds.has(item.target.nodeId) ? item.target : null;
-                const content = (
-                  <>
-                    <span
-                      className={`${styles.marker} ${styles[`marker_${item.kind}`]}`}
-                      aria-hidden
-                    />
-                    <span className={styles.itemBody}>
-                      <span className={styles.itemText}>{item.text}</span>
-                      {/* Пояснение и техническая причина: в тост не помещаются,
-                          а разбирают отказ именно здесь. */}
-                      {item.detail && (
-                        <span className={styles.itemDetail}>{item.detail}</span>
+          <div className={styles.feed}>
+            {currentInbox?.failed && <p className={styles.empty} role="status">Не удалось загрузить приглашения.</p>}
+            {invites.length > 0 && (
+              <section aria-label="Приглашения в графы">
+                <h3 className={styles.sectionTitle}>Приглашения в графы</h3>
+                <ul className={styles.list}>
+                  {invites.map(({ id, graphName, senderName, role, status, createdAt }) => (
+                    <li key={id} className={styles.item}>
+                      <div className={styles.itemBody}>
+                        <strong className={styles.itemText}>{graphName}</strong>
+                        <span className={styles.itemDetail}>{senderName} · {role === "editor" ? "Редактор" : "Наблюдатель"}</span>
+                        <span className={styles.itemTime}>{new Date(createdAt).toLocaleDateString("ru-RU")}</span>
+                      </div>
+                      {status === "pending" ? (
+                        <Button variant="primary" size="s" disabled={acceptingId !== null} onClick={() => void accept(id)}>
+                          {acceptingId === id ? "Принимаю…" : "Принять"}
+                        </Button>
+                      ) : <span className={styles.itemDetail}>{status === "accepted" ? "Принято" : "Истекло"}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {history.length === 0 && invites.length === 0 ? (
+              <div className={styles.empty}>
+                Здесь появятся результаты запросов по этому графу: поиск
+                источников, обобщение, построение шагов. По уведомлению о продукте
+                можно перейти к его узлу.
+              </div>
+            ) : history.length > 0 && (
+              <ul className={styles.list}>
+                {history.map((item) => {
+                  // Узел, о котором уведомление, — если он ещё на полотне.
+                  const target =
+                    item.target && nodeIds.has(item.target.nodeId) ? item.target : null;
+                  const content = (
+                    <>
+                      <span
+                        className={`${styles.marker} ${styles[`marker_${item.kind}`]}`}
+                        aria-hidden
+                      />
+                      <span className={styles.itemBody}>
+                        <span className={styles.itemText}>{item.text}</span>
+                        {/* Пояснение и техническая причина: в тост не помещаются,
+                            а разбирают отказ именно здесь. */}
+                        {item.detail && (
+                          <span className={styles.itemDetail}>{item.detail}</span>
+                        )}
+                        {target && (
+                          <span className={styles.itemGo}>
+                            Перейти к узлу{target.label ? ` «${target.label}»` : ""} →
+                          </span>
+                        )}
+                      </span>
+                      <span className={styles.itemTime}>{formatTime(item.at)}</span>
+                    </>
+                  );
+                  return (
+                    <li key={item.id}>
+                      {target ? (
+                        <button
+                          type="button"
+                          className={`${styles.item} ${styles.itemLink}`}
+                          onClick={() => {
+                            setOpen(false);
+                            goToNode(target.nodeId);
+                          }}
+                        >
+                          {content}
+                        </button>
+                      ) : (
+                        <div className={styles.item}>{content}</div>
                       )}
-                      {target && (
-                        <span className={styles.itemGo}>
-                          Перейти к узлу{target.label ? ` «${target.label}»` : ""} →
-                        </span>
-                      )}
-                    </span>
-                    <span className={styles.itemTime}>{formatTime(item.at)}</span>
-                  </>
-                );
-                return (
-                  <li key={item.id}>
-                    {target ? (
-                      <button
-                        type="button"
-                        className={`${styles.item} ${styles.itemLink}`}
-                        onClick={() => {
-                          setOpen(false);
-                          goToNode(target.nodeId);
-                        }}
-                      >
-                        {content}
-                      </button>
-                    ) : (
-                      <div className={styles.item}>{content}</div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
         </div>
       )}
     </div>

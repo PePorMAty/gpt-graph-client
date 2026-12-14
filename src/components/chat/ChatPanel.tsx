@@ -61,18 +61,36 @@ import {
 import { executeProposal, NOT_ACTIONS, UNDOABLE, type AppStore, type ProposalOutcome } from "./chatRunner";
 import { canUndo, forgetUndo, getUndoVersion, rememberBefore, subscribeUndo, takeBefore } from "./chatUndo";
 import { showNodes } from "./chatActions";
+import { graphProductHref, graphProductLinks } from "./graphProductLinks";
 import { setGraphData } from "../../store/slices/gptSlice";
 import { pushHistory } from "../../store/slices/historySlice";
 import styles from "./ChatPanel.module.css";
 
-const markdownComponents: Components = {
-  a({ href, children, title }) {
-    const isLocalSource = /^local-sources\/documents\/[1-9]\d*\/file(?:\?section=[1-9]\d*)?(?:#page=[1-9]\d*)?$/.test(href ?? "");
-    return isLocalSource && href
-      ? <a href={sourceHref(href)} title={title} target="_blank" rel="noopener noreferrer">{children}</a>
-      : <a href={href} title={title}>{children}</a>;
-  },
-};
+function ChatAnswer({ message, store }: { message: ChatMessage; store: AppStore }) {
+  const products = message.graphProducts ?? [];
+  const components: Components = {
+    a({ href, children, title }) {
+      const product = products.find(({ id }) => graphProductHref(id) === href);
+      if (!product) {
+        const localPdf = href && /^local-sources\/documents\/[1-9]\d*\/file(?:\?section=[1-9]\d*)?(?:#page=[1-9]\d*)?$/.test(href);
+        return localPdf
+          ? <a href={sourceHref(href)} title={title} target="_blank" rel="noopener noreferrer">{children}</a>
+          : <a href={href} title={title}>{children}</a>;
+      }
+      return <a href={href} title="Показать продукт на графе" onClick={(event) => {
+        event.preventDefault();
+        const available = store.getState().graph.data.nodes.some((node) => node.type === "product" && node.id === product.id);
+        if (available) showNodes([product.id]);
+        else showToast("info", `Узла «${product.label}» больше нет на полотне.`);
+      }}>{children}</a>;
+    },
+  };
+  return (
+    <ReactMarkdown remarkPlugins={[remarkGfm, [graphProductLinks, products]]} components={components} disallowedElements={["img"]}>
+      {message.content}
+    </ReactMarkdown>
+  );
+}
 
 const EXAMPLES = [
   "Что это за продукт и где его производят?",
@@ -710,21 +728,8 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
                 </details>
               )}
               <div className={styles.markdown}>
-                <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents} disallowedElements={["img"]}>{m.content}</ReactMarkdown>
+                <ChatAnswer message={m} store={store} />
               </div>
-              {!!m.graphProducts?.length && (
-                <div className={styles.graphProducts}>
-                  <span>На графе</span>
-                  {m.graphProducts.map(({ id, label }) => (
-                    <a key={id} href={"#graph-node-" + encodeURIComponent(id)} onClick={(event) => {
-                      event.preventDefault();
-                      const node = store.getState().graph.data.nodes.find((item) => item.id === id && item.type === "product");
-                      if (node) showNodes([id]);
-                      else showToast("info", `Узла «${label}» больше нет на полотне.`);
-                    }}>{label}</a>
-                  ))}
-                </div>
-              )}
               {mode === "auto" && m.proposals?.map((p, i) => {
                 // Индекс — номер в ответе (closed хранит номера), поэтому
                 // незнакомое предложение пропускается здесь, а не фильтром.

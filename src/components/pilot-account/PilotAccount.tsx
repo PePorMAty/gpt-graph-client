@@ -10,15 +10,19 @@ import styles from "./PilotAccount.module.css";
 export function InviteForm({ graphId }: { graphId: string }) {
   const [role, setRole] = useState<"viewer" | "editor">("viewer");
   const [link, setLink] = useState("");
+  const [notified, setNotified] = useState(false);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setLink("");
+    setNotified(false);
     setStatus("");
     setBusy(true);
     try {
-      setLink(await inviteToPilotGraph(graphId, String(new FormData(event.currentTarget).get("email")), role));
+      const { link } = await inviteToPilotGraph(graphId, String(new FormData(event.currentTarget).get("email")), role);
+      if (link) setLink(link);
+      else setNotified(true);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Не удалось создать приглашение.");
     } finally {
@@ -34,6 +38,7 @@ export function InviteForm({ graphId }: { graphId: string }) {
       </select></label>
       <button className={styles.primary} disabled={busy}>Создать приглашение</button>
       {link && <label>Одноразовая ссылка на 3 дня <input readOnly value={link} onFocus={(event) => event.currentTarget.select()} /></label>}
+      {notified && <p role="status">Приглашение отправлено в уведомления участника.</p>}
       {status && <p role="alert">{status}</p>}
     </form>
   );
