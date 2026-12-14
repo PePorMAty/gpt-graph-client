@@ -1,0 +1,136 @@
+import axios from "axios";
+import { useSyncExternalStore } from "react";
+import type { SavedGraphMeta } from "../types";
+
+export type PilotRole = "owner" | "editor" | "viewer";
+export type PilotGraph = SavedGraphMeta & { pilotRole: PilotRole };
+type Account = { id: string; name: string; email: string; siteRole: "user" | "admin" };
+type Session = { available: boolean; user: Account | null; revision: number };
+
+let session: Session = { available: false, user: null, revision: 0 };
+let refreshPromise: Promise<Account | null> | null = null;
+let initialized = false;
+const listeners = new Set<() => void>();
+
+const base = () => import.meta.env.VITE_API_URL;
+export const isPilotGraphId = (id: string | null | undefined) => /^pilot-[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}\.json$/.test(id ?? "");
+const getSnapshot = () => session;
+export const getPilotSession = getSnapshot;
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
+export const usePilotSession = () => useSyncExternalStore(subscribe, getSnapshot);
+
+function setSession(user: Account | null, available = true) {
+  const changed = session.user?.id !== user?.id;
+  session = { available, user, revision: session.revision + Number(changed) };
+  listeners.forEach((listener) => listener());
+}
+
+class AuthError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function call<T>(route: string, body?: object): Promise<T> {
+  const response = await fetch(`${base()}/auth/${route}`, {
+    ...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  if (response.status === 204) return undefined as T;
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new AuthError(data?.error || "Сервер не ответил на запрос входа.", response.status);
+  return data;
+}
+
+async function withSessionLock<T>(action: () => Promise<T>): Promise<T> {
+  return navigator.locks ? await navigator.locks.request("graph-pilot-session", action) : action();
+}
+
+function refreshSession() {
+  if (refreshPromise) return refreshPromise;
+  refreshPromise = withSessionLock(async () => {
+    try {
+      const { user } = await call<{ user: Account }>("me");
+      setSession(user);
+      return user;
+    } catch (error) {
+      if (!(error instanceof AuthError) || error.status !== 401) throw error;
+    }
+    try {
+      const { user } = await call<{ user: Account }>("refresh", {});
+      setSession(user);
+      return user;
+    } catch (error) {
+      if (!(error instanceof AuthError) || error.status !== 401) throw error;
+      setSession(null);
+      return null;
+    }
+  }).finally(() => { refreshPromise = null; });
+  return refreshPromise;
+}
+
+export function initializePilotSession() {
+  if (initialized || !base() || new URL(base(), window.location.href).origin !== window.location.origin) return;
+  initialized = true;
+  void refreshSession().catch(() => {});
+  window.addEventListener("focus", () => {
+    if (session.available) void refreshSession().catch(() => {});
+  });
+  window.setInterval(() => {
+    if (session.user && document.visibilityState === "visible") void refreshSession().catch(() => {});
+  }, 60_000);
+  axios.interceptors.response.use(undefined, async (error) => {
+    const req = error.config;
+    if (!req || req.pilotRetry || error.response?.status !== 401 || error.response?.data?.code !== "session_expired") throw error;
+    const url = new URL(req.url, window.location.href);
+    const id = url.pathname.split("/graph-files/")[1]?.split("/")[0];
+    if (url.origin !== window.location.origin || !isPilotGraphId(id)) throw error;
+    const priorUser = session.user?.id;
+    const user = await refreshSession();
+    if (!user || user.id !== priorUser) throw error;
+    return axios.request({ ...req, pilotRetry: true });
+  });
+}
+
+export function signIn(input: { email: string; password: string; name?: string; invite?: string }) {
+  return withSessionLock(async () => {
+    const { user } = await call<{ user: Account }>(input.name ? "register" : "login", input);
+    setSession(user);
+  });
+}
+
+export function signOut() {
+  return withSessionLock(async () => {
+    await call("logout", {});
+    setSession(null);
+  });
+}
+
+async function authorizedCall<T>(route: string, body?: object): Promise<T> {
+  const previous = session.user?.id;
+  try {
+    return await call<T>(route, body);
+  } catch (error) {
+    if (!(error instanceof AuthError) || error.status !== 401 || !previous || (await refreshSession())?.id !== previous) throw error;
+    return call<T>(route, body);
+  }
+}
+
+export async function listPilotGraphs(): Promise<PilotGraph[]> {
+  return (await authorizedCall<{ data: PilotGraph[] }>("pilot-graphs")).data;
+}
+
+export async function inviteToPilotGraph(graphId: string, email: string, role: "editor" | "viewer") {
+  const { invite } = await authorizedCall<{ invite: string }>("invites", { graphId, email, role });
+  const link = new URL(import.meta.env.BASE_URL, window.location.origin);
+  link.hash = new URLSearchParams({ invite }).toString();
+  return link.href;
+}
+
+export const acceptPilotInvite = (invite: string) => authorizedCall<void>("accept-invite", { invite });

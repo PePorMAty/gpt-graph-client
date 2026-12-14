@@ -221,6 +221,8 @@ interface FlowProps {
    * «обвеса» — только переключатели представления над ним.
    */
   sharedView?: boolean;
+  pilotGraph?: boolean;
+  pilotReadOnly?: boolean;
 }
 
 /** Состав графа для «верни раскладку»: какие узлы и связи, без мест. */
@@ -230,7 +232,7 @@ function layoutShape(nodes: { id: string }[], edges: Edge[]): string {
   return `${ids}#${links}`;
 }
 
-export const Flow = ({ sharedView = false }: FlowProps = {}) => {
+export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = false }: FlowProps = {}) => {
   const dispatch = useAppDispatch();
   const {
     data,
@@ -897,7 +899,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
     [],
   );
   // Единый флаг «только чтение»: шар-ссылка ИЛИ включённый режим просмотра
-  const readOnly = sharedView;
+  const readOnly = sharedView || pilotReadOnly;
   // Структурные правки заблокированы: просмотр или «только продукты» (там
   // рёбра синтетические, в store их нет). «Фокус» — тоже проекция, но его
   // узлы и рёбра — настоящие из store: правки идут в полный граф, и
@@ -3744,7 +3746,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
   // результат. Сериализация графа на сотни узлов занимает единицы миллисекунд,
   // с debounce 600 мс это незаметно.
   useEffect(() => {
-    if (sharedView) return;
+    if (sharedView || pilotGraph) return;
     const timer = setTimeout(() => {
       try {
         if (!data.nodes.length) {
@@ -3783,6 +3785,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
     return () => clearTimeout(timer);
   }, [
     sharedView,
+    pilotGraph,
     data.nodes,
     data.edges,
     leafNodes,
@@ -3866,7 +3869,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         className={styles.toolbarWrap}
         // Чат открыт — чипы фильтров не заходят под его панель.
         style={
-          chatOpen && !sharedView
+          chatOpen && !sharedView && !pilotGraph
             ? ({ "--toolbar-right": "calc(var(--chat-right) + var(--w-panel) + var(--s-3))" } as React.CSSProperties)
             : undefined
         }
@@ -3916,7 +3919,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
         }}
         codesActive={codesPick !== null}
         canDetermineCodes={data.nodes.some((n) => n.type === "product")}
-        onChat={sharedView ? undefined : () => setChatOpen((v) => !v)}
+        onChat={sharedView || pilotGraph ? undefined : () => setChatOpen((v) => !v)}
         chatOpen={chatOpen}
       />
 
@@ -3984,7 +3987,7 @@ export const Flow = ({ sharedView = false }: FlowProps = {}) => {
           окрестность кадра, иначе на больших графах узлы неразличимы.
           Живёт вне <ReactFlow>, чтобы её клики не доходили до полотна. */}
       {data.nodes.length > 0 && <CanvasMinimap nodes={baseFlowNodes} />}
-      {chatOpen && !sharedView && (
+      {chatOpen && !sharedView && !pilotGraph && (
         <ChatPanel onClose={closeChat} selectedNodeId={selectedNodeId} readOnly={readOnly} />
       )}
       {codesPick !== null && !codesModal && (

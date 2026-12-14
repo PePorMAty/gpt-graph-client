@@ -180,6 +180,7 @@ export interface SaveGraphPayload {
 }
 
 export interface SavedGraphFile {
+  pilotRole?: "owner" | "editor" | "viewer";
   meta: {
     name: string;
     prompt: string;

@@ -98,6 +98,7 @@ export const openGraphExtras = createAsyncThunk<
     fetchHistory(graphId),
     fetchMaterialBalances(graphId),
   ]);
+  if (getState().savedGraphs.openedGraphId !== graphId) return;
 
   // Пока ждали ответа, могли открыть другой граф — его узлы чужие расчёты
   // не получают.

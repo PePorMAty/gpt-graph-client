@@ -12,6 +12,7 @@ import { pushGraphExtras } from "../store/graphExtras";
 import { buildSaveGraphPayload } from "../utils/buildSaveGraphPayload";
 import { graphSignature } from "../utils/graphSignature";
 import { showToast } from "../components/toast/toastStore";
+import { isPilotGraphId } from "../store/api/pilot-auth";
 
 // Сохранение текущего полотна на сервер: новый файл или перезапись открытого
 // сохранённого графа. Общая логика для кнопки во вкладке «Сохранённые» и
@@ -56,6 +57,10 @@ export function useSaveGraph() {
   // Сохранить полотно как новый файл на сервере. Возвращает true при успехе.
   const saveNew = useCallback(
     async (name?: string): Promise<boolean> => {
+      if (isPilotGraphId(openedGraphId)) {
+        showToast("error", "Пилотный граф можно сохранить только в его области доступа.");
+        return false;
+      }
       try {
         const res = await saveGraph(buildPayload(name));
 
@@ -89,7 +94,7 @@ export function useSaveGraph() {
         return false;
       }
     },
-    [buildPayload, data.nodes, data.edges, dispatch, originalPrompt],
+    [buildPayload, data.nodes, data.edges, dispatch, openedGraphId, originalPrompt],
   );
 
   // Перезаписать открытый сохранённый граф текущим состоянием полотна.

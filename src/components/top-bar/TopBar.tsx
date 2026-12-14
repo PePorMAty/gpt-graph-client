@@ -9,7 +9,9 @@ import styles from "./TopBar.module.css";
 
 interface TopBarProps {
   /** Открыть модалку публикации графа по ссылке (пункт меню «Экспорт»). */
-  onShare: () => void;
+  onShare?: () => void;
+  account?: string;
+  onAccount?: () => void;
 }
 
 const TABS = [
@@ -25,7 +27,7 @@ const TABS = [
  * искать там нечего, а выгрузить можно любой граф из списка — своей кнопкой
  * в его карточке.
  */
-export const TopBar = ({ onShare }: TopBarProps) => {
+export const TopBar = ({ onShare, account, onAccount }: TopBarProps) => {
   const { pathname } = useLocation();
   const onCanvas = pathname === "/";
 
@@ -62,9 +64,10 @@ export const TopBar = ({ onShare }: TopBarProps) => {
     <div className={styles.center}>{onCanvas && <GraphSearchBox />}</div>
 
     <div className={styles.right}>
-      {onCanvas && <ExportMenu onShare={onShare} />}
+      {onCanvas && onShare && <ExportMenu onShare={onShare} />}
       <HelpMenu />
       <NotificationsMenu />
+      {account && <button type="button" className={styles.account} onClick={onAccount}>{account}</button>}
     </div>
   </header>
   );
