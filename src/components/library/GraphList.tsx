@@ -20,6 +20,8 @@ interface GraphListProps {
   onSelect: (id: string) => void;
   onRename: (graph: SavedGraphMeta) => void;
   onDelete: (graph: SavedGraphMeta) => void;
+  scope: "mine" | "shared";
+  onScopeChange: (scope: "mine" | "shared") => void;
   sort: SortMode;
   onSortChange: (sort: SortMode) => void;
   isLoading?: boolean;
@@ -45,7 +47,7 @@ const RowMenu = ({
   onDelete,
 }: {
   onRename: () => void;
-  onDelete: () => void;
+  onDelete?: () => void;
 }) => {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -78,7 +80,7 @@ const RowMenu = ({
           >
             Переименовать
           </button>
-          <button
+          {onDelete && <button
             type="button"
             className={`${styles.rowMenuItem} ${styles.rowMenuItemDanger}`}
             onClick={(e) => {
@@ -88,7 +90,7 @@ const RowMenu = ({
             }}
           >
             Удалить
-          </button>
+          </button>}
         </div>
       )}
     </div>
@@ -105,6 +107,8 @@ export const GraphList = ({
   onSelect,
   onRename,
   onDelete,
+  scope,
+  onScopeChange,
   sort,
   onSortChange,
   isLoading = false,
@@ -141,7 +145,7 @@ export const GraphList = ({
   return (
     <aside className={styles.list}>
       <div className={styles.listHead}>
-        <h2 className={styles.listTitle}>Мои графы</h2>
+        <h2 className={styles.listTitle}>Библиотека</h2>
 
         <div className={styles.rowMenuWrap} ref={sortRef}>
           <button
@@ -188,6 +192,11 @@ export const GraphList = ({
         }}
       />
 
+      <div className={styles.libraryScopes} role="group" aria-label="Доступ к графам">
+        <button type="button" aria-pressed={scope === "mine"} onClick={() => onScopeChange("mine")}>Мои графы</button>
+        <button type="button" aria-pressed={scope === "shared"} onClick={() => onScopeChange("shared")}>Совместные</button>
+      </div>
+
       <div className={styles.listSearch}>
         <SearchIcon size={15} className={styles.listSearchIcon} />
         <input
@@ -231,10 +240,10 @@ export const GraphList = ({
                       Обновлён {formatDate(g.updatedAt || g.createdAt)}
                     </div>
                   </div>
-                  <RowMenu
+                  {g.pilotRole !== "viewer" && <RowMenu
                     onRename={() => onRename(g)}
-                    onDelete={() => onDelete(g)}
-                  />
+                    onDelete={g.pilotRole === "owner" ? () => onDelete(g) : undefined}
+                  />}
                 </div>
               </li>
             ))}

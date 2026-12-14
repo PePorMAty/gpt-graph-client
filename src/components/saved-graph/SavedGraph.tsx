@@ -15,9 +15,7 @@ import {
   deleteSavedGraphThunk,
   fetchSavedGraphsThunk,
   loadSavedGraphThunk,
-  markGraphSaved,
   renameSavedGraphThunk,
-  setOpenedGraph,
 } from "../../store/slices/savedGraphSlice";
 
 import { useSaveGraph } from "../../hooks/useSaveGraph";
@@ -27,7 +25,8 @@ import { graphSignature } from "../../utils/graphSignature";
 import { ConfirmUnsavedModal } from "../ui/ConfirmUnsavedModal";
 import { SaveGraphModal } from "../save-graph-modal";
 import { loadGraphFromFile } from "../../store/slices/gptSlice";
-import { openGraphExtras } from "../../store/graphExtras";
+import { putSavedGraphOnCanvas } from "../../store/openSavedGraph";
+import { getPilotSession, usePilotSession } from "../../store/api/pilot-auth";
 import { extractSubgraph } from "../../utils/extractSubgraph";
 import { getLeafNodes } from "../../utils/getLeafNodes";
 import { OpenGraphModal } from "../open-graph-modal/OpenGraphModal";
@@ -55,8 +54,10 @@ const readSortMode = (): SortMode => {
 
 export const SavedGraph = () => {
   const dispatch = useAppDispatch();
-
-  const { list, isLoading } = useAppSelector((state) => state.savedGraphs);
+  const { revision } = usePilotSession();
+  const { list: cachedList, listRevision, isLoading, selectedGraph: cachedGraph, selectedRevision } = useAppSelector((state) => state.savedGraphs);
+  const list = listRevision === revision ? cachedList : null;
+  const selectedGraph = selectedRevision === revision ? cachedGraph : null;
 
   const {
     openedGraphId,
@@ -66,10 +67,6 @@ export const SavedGraph = () => {
     saveNew,
     updateOpened,
   } = useSaveGraph();
-
-  const selectedGraph = useAppSelector(
-    (state) => state.savedGraphs.selectedGraph,
-  );
 
   // id/имя графа, который открывается сейчас (запоминаем при клике «Загрузить»,
   // чтобы после полного открытия привязать «Обновить» к правильному файлу).
@@ -155,37 +152,12 @@ export const SavedGraph = () => {
 
   const openFull = async () => {
     const graph = await awaitSelectedGraph();
-    if (!graph) {
+    if (!graph || !pendingOpen) {
       setShowOpenModal(false);
       return;
     }
 
-    dispatch(
-      loadGraphFromFile({
-        nodes: graph.graph.nodes,
-        edges: graph.graph.edges,
-        leafNodes: graph.state.leaf_nodes,
-        hasMore: graph.state.has_more,
-        originalPrompt: graph.meta.prompt ?? null,
-        sourcesPool: graph.state.sources?.pool,
-        sourcesSeqCounter: graph.state.sources?.seqCounter,
-      }),
-    );
-
-    // Полное открытие сохранённого графа — запоминаем его файл для «Обновить».
-    if (pendingOpen) {
-      dispatch(setOpenedGraph({ ...pendingOpen, version: graph.meta.version ?? null }));
-      // Закладки и история этого графа лежат на сервере — поднимаем их.
-      dispatch(openGraphExtras(pendingOpen.id));
-    }
-    // Только что открытый граф совпадает с сейвом — строка состояния не должна
-    // сразу показывать «изменения не сохранены».
-    dispatch(
-      markGraphSaved({
-        signature: graphSignature(graph.graph.nodes, graph.graph.edges),
-        opened: true,
-      }),
-    );
+    putSavedGraphOnCanvas(dispatch, pendingOpen.id, graph);
 
     setShowOpenModal(false);
     // Граф лежит на полотне — показываем его: список сохранённых живёт в
@@ -261,7 +233,7 @@ export const SavedGraph = () => {
       Date.parse(g.updatedAt ?? g.createdAt) || 0;
     const byName = (a: SavedGraphMeta, b: SavedGraphMeta) =>
       a.name.localeCompare(b.name, "ru", { sensitivity: "base" });
-    const arr = [...list];
+    const arr = [...(list ?? [])];
     switch (sortMode) {
       case "date-asc":
         arr.sort((a, b) => ts(a) - ts(b));
@@ -316,7 +288,10 @@ export const SavedGraph = () => {
   const handleLoadGraph = (g: SavedGraphMeta) => {
     guardUnsaved(() => {
       setPendingOpen({ id: g.id, name: g.name });
-      const request = dispatch(loadSavedGraphThunk(g.id)).unwrap();
+      const request = dispatch(loadSavedGraphThunk(g.id)).unwrap().then(({ file, revision }) => {
+        if (getPilotSession().revision !== revision) throw new Error("Аккаунт сменился во время загрузки графа.");
+        return file;
+      });
       loadRequestRef.current = request;
       // Ошибку показываем в момент открытия (awaitSelectedGraph) — тут только
       // глушим unhandled rejection.
@@ -493,7 +468,7 @@ export const SavedGraph = () => {
         confirmLabel="Переименовать"
       />
 
-      {!isLoading && list.length === 0 && (
+      {!isLoading && !list?.length && (
         <p className={styles.empty}>Нет сохранённых графов</p>
       )}
 

@@ -1,8 +1,8 @@
 import axios from "axios";
 import { useSyncExternalStore } from "react";
-import type { SavedGraphMeta } from "../types";
+import type { GraphRole, SavedGraphMeta } from "../types";
 
-export type PilotRole = "owner" | "editor" | "viewer";
+export type PilotRole = GraphRole;
 export type PilotGraph = SavedGraphMeta & { pilotRole: PilotRole };
 type Account = { id: string; name: string; email: string; siteRole: "user" | "admin" };
 type Session = { available: boolean; user: Account | null; revision: number };
@@ -13,7 +13,6 @@ let initialized = false;
 const listeners = new Set<() => void>();
 
 const base = () => import.meta.env.VITE_API_URL;
-export const isPilotGraphId = (id: string | null | undefined) => /^pilot-[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}\.json$/.test(id ?? "");
 const getSnapshot = () => session;
 export const getPilotSession = getSnapshot;
 const subscribe = (listener: () => void) => {
@@ -89,8 +88,8 @@ export function initializePilotSession() {
     const req = error.config;
     if (!req || req.pilotRetry || error.response?.status !== 401 || error.response?.data?.code !== "session_expired") throw error;
     const url = new URL(req.url, window.location.href);
-    const id = url.pathname.split("/graph-files/")[1]?.split("/")[0];
-    if (url.origin !== window.location.origin || !isPilotGraphId(id)) throw error;
+    const path = new URL(`${base()}/graph-files`, window.location.href).pathname;
+    if (url.origin !== window.location.origin || (url.pathname !== path && !url.pathname.startsWith(`${path}/`))) throw error;
     const priorUser = session.user?.id;
     const user = await refreshSession();
     if (!user || user.id !== priorUser) throw error;
@@ -134,3 +133,9 @@ export async function inviteToPilotGraph(graphId: string, email: string, role: "
 }
 
 export const acceptPilotInvite = (invite: string) => authorizedCall<void>("accept-invite", { invite });
+
+export type GraphMember = { id: string; name: string; email: string; role: GraphRole };
+
+export async function listGraphMembers(graphId: string) {
+  return (await authorizedCall<{ data: GraphMember[] }>(`graph-access/${encodeURIComponent(graphId)}`)).data;
+}

@@ -1,5 +1,5 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
-import type { SavedGraphFile, SavedGraphMeta, SaveGraphPayload } from "../types";
+import type { GraphRole, SavedGraphFile, SavedGraphMeta, SaveGraphPayload } from "../types";
 import {
   deleteSavedGraph,
   fetchSavedGraphs,
@@ -11,9 +11,15 @@ import {
   updateSavedGraph,
 } from "../api/saved-graph-api";
 import { getGraphData } from "../api/graph-api";
+import { getPilotSession } from "../api/pilot-auth";
+import type { RootState } from "../store";
+import { loadGraphFromFile } from "./gptSlice";
+
+type OpenedGraphAccess = { userId: string; revision: number; role: GraphRole | null };
 
 interface SavedGraphsState {
   list: SavedGraphMeta[];
+  listRevision: number | null;
   selectedGraph: SavedGraphFile | null;
   /**
    * id графа, которому принадлежит selectedGraph. В самом файле id нет, а
@@ -21,6 +27,7 @@ interface SavedGraphsState {
    * и без этой проверки «Открыть граф» положил бы на полотно не тот файл.
    */
   selectedGraphId: string | null;
+  selectedRevision: number | null;
   isLoading: boolean;
   error: string | null;
   /** id (имя файла) сохранённого графа, который сейчас открыт на полотне (для «Обновить»). */
@@ -33,6 +40,7 @@ interface SavedGraphsState {
    * null — сервер без версий или граф ещё не сохраняли: без проверки.
    */
   openedGraphVersion: number | null;
+  openedAccess: OpenedGraphAccess | null;
   /**
    * «Обновить» получил 409: граф изменили, пока его правили. Пока не null,
    * показано окно выбора (SaveConflictModal): открыть их версию или сохранить
@@ -50,13 +58,16 @@ interface SavedGraphsState {
 
 const initialState: SavedGraphsState = {
   list: [],
+  listRevision: null,
   selectedGraph: null,
   selectedGraphId: null,
+  selectedRevision: null,
   isLoading: false,
   error: null,
   openedGraphId: null,
   openedGraphName: null,
   openedGraphVersion: null,
+  openedAccess: null,
   saveConflict: null,
   savedAt: null,
   savedSignature: null,
@@ -70,7 +81,8 @@ const initialState: SavedGraphsState = {
 export const fetchSavedGraphsThunk = createAsyncThunk(
   "savedGraphs/fetchList",
   async () => {
-    return await fetchSavedGraphs();
+    const { revision } = getPilotSession();
+    return { list: await fetchSavedGraphs(), revision };
   }
 );
 
@@ -78,17 +90,23 @@ export const fetchSavedGraphsThunk = createAsyncThunk(
 export const loadSavedGraphThunk = createAsyncThunk(
   "savedGraphs/loadOne",
   async (id: string) => {
-    return await loadSavedGraph(id);
+    const { revision } = getPilotSession();
+    return { file: await loadSavedGraph(id), revision };
   }
 );
 
 // Удалить сохранённый граф на сервере и убрать его из списка локально.
 export const deleteSavedGraphThunk = createAsyncThunk<
   string, // возвращает id удалённого
-  string // принимает id
->("savedGraphs/deleteOne", async (id, { rejectWithValue }) => {
+  string,
+  { state: RootState; rejectValue: string }
+>("savedGraphs/deleteOne", async (id, { dispatch, getState, rejectWithValue }) => {
   try {
     await deleteSavedGraph(id);
+    if (getState().savedGraphs.openedGraphId === id) {
+      dispatch(loadGraphFromFile({ nodes: [], edges: [], leafNodes: [], hasMore: false, originalPrompt: null }));
+      dispatch(clearOpenedGraph());
+    }
     return id;
   } catch (e) {
     return rejectWithValue(
@@ -163,17 +181,28 @@ const savedGraphsSlice = createSlice({
     // Запомнить, какой сохранённый файл сейчас открыт на полотне (для «Обновить»).
     setOpenedGraph(
       state,
-      action: { payload: { id: string; name: string; version?: number | null } },
+      action: { payload: { id: string; name: string; version?: number | null; access?: OpenedGraphAccess } },
     ) {
       state.openedGraphId = action.payload.id;
       state.openedGraphName = action.payload.name;
       state.openedGraphVersion =
         typeof action.payload.version === "number" ? action.payload.version : null;
+      state.openedAccess = action.payload.access ?? null;
       state.saveConflict = null;
     },
     /** Закрыть окно конфликта сохранения (выбор сделан или отменён). */
     clearSaveConflict(state) {
       state.saveConflict = null;
+    },
+    setOpenedAccess(state, { payload }: { payload: { id: string; access: OpenedGraphAccess } }) {
+      if (state.openedGraphId === payload.id) state.openedAccess = payload.access;
+    },
+    clearLibrary(state) {
+      state.list = [];
+      state.listRevision = null;
+      state.selectedGraph = null;
+      state.selectedGraphId = null;
+      state.selectedRevision = null;
     },
     // Сбросить привязку к сохранённому файлу (новый граф / загрузка из файла /
     // очистка полотна / частичное открытие подграфа).
@@ -181,6 +210,7 @@ const savedGraphsSlice = createSlice({
       state.openedGraphId = null;
       state.openedGraphName = null;
       state.openedGraphVersion = null;
+      state.openedAccess = null;
       state.saveConflict = null;
       state.savedAt = null;
       state.savedSignature = null;
@@ -210,7 +240,8 @@ const savedGraphsSlice = createSlice({
       })
       .addCase(fetchSavedGraphsThunk.fulfilled, (state, action) => {
         state.isLoading = false;
-        state.list = action.payload;
+        state.list = action.payload.list;
+        state.listRevision = action.payload.revision;
       })
       .addCase(fetchSavedGraphsThunk.rejected, (state, action) => {
         state.isLoading = false;
@@ -228,8 +259,9 @@ const savedGraphsSlice = createSlice({
       })
       .addCase(loadSavedGraphThunk.fulfilled, (state, action) => {
         state.isLoading = false;
-        state.selectedGraph = action.payload;
+        state.selectedGraph = action.payload.file;
         state.selectedGraphId = action.meta.arg;
+        state.selectedRevision = action.payload.revision;
       })
       .addCase(loadSavedGraphThunk.rejected, (state, action) => {
         state.isLoading = false;
@@ -243,11 +275,6 @@ const savedGraphsSlice = createSlice({
         if (state.selectedGraphId === id) {
           state.selectedGraph = null;
           state.selectedGraphId = null;
-        }
-        if (state.openedGraphId === id) {
-          state.openedGraphId = null;
-          state.openedGraphName = null;
-          state.openedGraphVersion = null;
         }
       })
       .addCase(deleteSavedGraphThunk.rejected, (state, action) => {
@@ -309,6 +336,7 @@ const savedGraphsSlice = createSlice({
         state.openedGraphId = null;
         state.openedGraphName = null;
         state.openedGraphVersion = null;
+        state.openedAccess = null;
       });
   },
 });
@@ -316,6 +344,8 @@ const savedGraphsSlice = createSlice({
 export const {
   clearSelectedGraph,
   setOpenedGraph,
+  setOpenedAccess,
+  clearLibrary,
   clearOpenedGraph,
   clearSaveConflict,
   markGraphSaved,

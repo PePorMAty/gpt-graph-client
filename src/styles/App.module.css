@@ -33,6 +33,24 @@
   background: var(--c-app);
   overflow: hidden;
 }
+
+.canvasLayer {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+}
+
+.hiddenCanvas {
+  visibility: hidden;
+}
+
+.libraryGate {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  height: 100%;
+  color: var(--c-text-muted);
+}
 .pilotLock {
   display: flex;
   align-items: center;

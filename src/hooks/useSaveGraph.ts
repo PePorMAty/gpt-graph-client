@@ -12,7 +12,7 @@ import { pushGraphExtras } from "../store/graphExtras";
 import { buildSaveGraphPayload } from "../utils/buildSaveGraphPayload";
 import { graphSignature } from "../utils/graphSignature";
 import { showToast } from "../components/toast/toastStore";
-import { isPilotGraphId } from "../store/api/pilot-auth";
+import { getPilotSession } from "../store/api/pilot-auth";
 
 // Сохранение текущего полотна на сервер: новый файл или перезапись открытого
 // сохранённого графа. Общая логика для кнопки во вкладке «Сохранённые» и
@@ -27,7 +27,7 @@ export function useSaveGraph() {
     sourcesPool,
     sourcesSeqCounter,
   } = useAppSelector((s) => s.graph);
-  const { openedGraphId, openedGraphName, openedGraphVersion } = useAppSelector(
+  const { openedGraphId, openedGraphName, openedGraphVersion, openedAccess } = useAppSelector(
     (s) => s.savedGraphs,
   );
 
@@ -57,12 +57,14 @@ export function useSaveGraph() {
   // Сохранить полотно как новый файл на сервере. Возвращает true при успехе.
   const saveNew = useCallback(
     async (name?: string): Promise<boolean> => {
-      if (isPilotGraphId(openedGraphId)) {
-        showToast("error", "Пилотный граф можно сохранить только в его области доступа.");
+      const { user, revision } = getPilotSession();
+      if (!user || (openedGraphId && (openedAccess?.userId !== user.id || openedAccess.revision !== revision || !openedAccess.role || openedAccess.role === "viewer"))) {
+        showToast("error", user ? "У этого аккаунта нет доступа к сохранению графа." : "Войдите в аккаунт, чтобы сохранить граф.");
         return false;
       }
       try {
         const res = await saveGraph(buildPayload(name));
+        if (getPilotSession().revision !== revision) return false;
 
         // Новый файл теперь «открыт» — последующее «Сохранить» предложит его обновить.
         if (res?.file) {
@@ -73,6 +75,7 @@ export function useSaveGraph() {
               // Сервер с версиями отвечает версией нового графа (1): с ней
               // «Обновить» сверит, не сохранил ли граф кто-то другой.
               version: typeof res.data?.version === "number" ? res.data.version : null,
+              access: { userId: user.id, revision, role: "owner" },
             }),
           );
           // До этого момента графа на сервере не было, и закладки с историей
@@ -94,12 +97,13 @@ export function useSaveGraph() {
         return false;
       }
     },
-    [buildPayload, data.nodes, data.edges, dispatch, openedGraphId, originalPrompt],
+    [buildPayload, data.nodes, data.edges, dispatch, openedAccess, openedGraphId, originalPrompt],
   );
 
   // Перезаписать открытый сохранённый граф текущим состоянием полотна.
   const updateOpened = useCallback(async (): Promise<boolean> => {
-    if (!openedGraphId) return false;
+    const { user, revision } = getPilotSession();
+    if (!openedGraphId || !user || openedAccess?.userId !== user.id || openedAccess.revision !== revision || !openedAccess.role || openedAccess.role === "viewer") return false;
     try {
       await dispatch(
         updateSavedGraphThunk({
@@ -132,6 +136,7 @@ export function useSaveGraph() {
     data.nodes,
     data.edges,
     dispatch,
+    openedAccess,
     openedGraphId,
     openedGraphName,
     openedGraphVersion,

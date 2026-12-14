@@ -12,6 +12,7 @@ interface TopBarProps {
   onShare?: () => void;
   account?: string;
   onAccount?: () => void;
+  showLibrary: boolean;
 }
 
 const TABS = [
@@ -27,7 +28,7 @@ const TABS = [
  * искать там нечего, а выгрузить можно любой граф из списка — своей кнопкой
  * в его карточке.
  */
-export const TopBar = ({ onShare, account, onAccount }: TopBarProps) => {
+export const TopBar = ({ onShare, account, onAccount, showLibrary }: TopBarProps) => {
   const { pathname } = useLocation();
   const onCanvas = pathname === "/";
 
@@ -46,7 +47,7 @@ export const TopBar = ({ onShare, account, onAccount }: TopBarProps) => {
       </div>
 
       <nav className={styles.tabs}>
-        {TABS.map((tab) => (
+        {TABS.filter((tab) => tab.to !== "/library" || showLibrary).map((tab) => (
           <NavLink
             key={tab.to}
             to={tab.to}

@@ -11,11 +11,26 @@ import type { AppDispatch, RootState } from "./store";
 import type { SavedGraphFile } from "./types";
 
 import { loadSavedGraph } from "./api/saved-graph-api";
+import { getPilotSession } from "./api/pilot-auth";
 import { openGraphExtras } from "./graphExtras";
 import { loadGraphFromFile } from "./slices/gptSlice";
 import { markGraphSaved, setOpenedGraph } from "./slices/savedGraphSlice";
 import { graphSignature } from "../utils/graphSignature";
 import { requestFitView } from "../utils/requestFitView";
+
+export function putSavedGraphOnCanvas(dispatch: AppDispatch, id: string, file: SavedGraphFile) {
+  const { user, revision } = getPilotSession();
+  if (!user || !file.pilotRole) throw new Error("Войдите в аккаунт и проверьте доступ к графу.");
+  dispatch(loadGraphFromFile({
+    nodes: file.graph.nodes, edges: file.graph.edges, leafNodes: file.state.leaf_nodes,
+    hasMore: file.state.has_more, originalPrompt: file.meta.prompt ?? null,
+    sourcesPool: file.state.sources?.pool, sourcesSeqCounter: file.state.sources?.seqCounter,
+  }));
+  dispatch(setOpenedGraph({ id, name: file.meta.name, version: file.meta.version ?? null,
+    access: { userId: user.id, revision, role: file.pilotRole } }));
+  dispatch(openGraphExtras(id));
+  dispatch(markGraphSaved({ signature: graphSignature(file.graph.nodes, file.graph.edges), opened: true }));
+}
 
 export const openSavedGraphOnCanvas = createAsyncThunk<
   SavedGraphFile["meta"],
@@ -24,26 +39,10 @@ export const openSavedGraphOnCanvas = createAsyncThunk<
 >(
   "savedGraphs/openOnCanvas",
   async (id, { dispatch }) => {
+    const { revision } = getPilotSession();
     const file = await loadSavedGraph(id);
-    dispatch(
-      loadGraphFromFile({
-        nodes: file.graph.nodes,
-        edges: file.graph.edges,
-        leafNodes: file.state.leaf_nodes,
-        hasMore: file.state.has_more,
-        originalPrompt: file.meta.prompt ?? null,
-        sourcesPool: file.state.sources?.pool,
-        sourcesSeqCounter: file.state.sources?.seqCounter,
-      }),
-    );
-    dispatch(setOpenedGraph({ id, name: file.meta.name, version: file.meta.version ?? null }));
-    dispatch(openGraphExtras(id));
-    dispatch(
-      markGraphSaved({
-        signature: graphSignature(file.graph.nodes, file.graph.edges),
-        opened: true,
-      }),
-    );
+    if (getPilotSession().revision !== revision) throw new Error("Аккаунт сменился во время загрузки графа.");
+    putSavedGraphOnCanvas(dispatch, id, file);
     requestFitView();
     return file.meta;
   },

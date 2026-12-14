@@ -7,13 +7,10 @@ import {
   deleteSavedGraphThunk,
   fetchSavedGraphsThunk,
   loadSavedGraphThunk,
-  markGraphSaved,
   renameSavedGraphThunk,
-  setOpenedGraph,
   updateGraphDescriptionThunk,
 } from "../../store/slices/savedGraphSlice";
 import { loadGraphFromFile } from "../../store/slices/gptSlice";
-import { openGraphExtras } from "../../store/graphExtras";
 import { parseGraphJson } from "../../utils/parseGraphJson";
 import { applyAutoLayout } from "../../utils/applyAutoLayout";
 import { graphSignature } from "../../utils/graphSignature";
@@ -27,6 +24,9 @@ import { SaveGraphModal } from "../save-graph-modal";
 import { GraphList, type SortMode } from "./GraphList";
 import { GraphDetails } from "./GraphDetails";
 import { DatabaseIcon } from "../icons";
+import { usePilotSession } from "../../store/api/pilot-auth";
+import { putSavedGraphOnCanvas } from "../../store/openSavedGraph";
+import { GraphShareDialog } from "./GraphShareDialog";
 import styles from "./LibraryScreen.module.css";
 
 const SORT_KEY = "library-sort";
@@ -51,11 +51,14 @@ function readSort(): SortMode {
 export const LibraryScreen = () => {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
+  const { revision } = usePilotSession();
 
   const {
-    list,
-    selectedGraph,
+    list: savedList,
+    listRevision,
+    selectedGraph: cachedGraph,
     selectedGraphId,
+    selectedRevision,
     isLoading,
     error,
     savedSignature,
@@ -67,6 +70,8 @@ export const LibraryScreen = () => {
   const { saveNew, updateOpened } = useSaveGraph();
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [scope, setScope] = useState<"mine" | "shared" | null>(null);
+  const [shareId, setShareId] = useState<string | null>(null);
   const [sort, setSort] = useState<SortMode>(readSort);
   const [renameTarget, setRenameTarget] = useState<SavedGraphMeta | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SavedGraphMeta | null>(null);
@@ -79,6 +84,12 @@ export const LibraryScreen = () => {
   const [askBeforeMerge, setAskBeforeMerge] = useState(false);
   const [savingBeforeMerge, setSavingBeforeMerge] = useState(false);
   const mergeResolve = useRef<((ok: boolean) => void) | null>(null);
+  const selectedGraph = selectedRevision === revision ? cachedGraph : null;
+  const list = listRevision === revision ? savedList : [];
+  const mine = list.filter((graph) => graph.pilotRole === "owner");
+  const shared = list.filter((graph) => graph.pilotRole === "editor" || graph.pilotRole === "viewer");
+  const activeScope = scope ?? (mine.length || !shared.length ? "mine" : "shared");
+  const visibleList = activeScope === "mine" ? mine : shared;
 
   useEffect(() => {
     dispatch(fetchSavedGraphsThunk());
@@ -118,29 +129,8 @@ export const LibraryScreen = () => {
   const openOnCanvas = useCallback(
     (meta: SavedGraphMeta, stay = false): boolean => {
       const file = selectedGraph;
-      if (!file || selectedGraphId !== meta.id) return false;
-      dispatch(
-        loadGraphFromFile({
-          nodes: file.graph.nodes,
-          edges: file.graph.edges,
-          leafNodes: file.state.leaf_nodes,
-          hasMore: file.state.has_more,
-          originalPrompt: file.meta.prompt ?? null,
-          sourcesPool: file.state.sources?.pool,
-          sourcesSeqCounter: file.state.sources?.seqCounter,
-        }),
-      );
-      // Версия — из самого файла: список мог устареть, если граф с тех пор
-      // сохраняли.
-      dispatch(setOpenedGraph({ id: meta.id, name: meta.name, version: file.meta.version ?? null }));
-      // Закладки и история этого графа лежат на сервере — поднимаем их.
-      dispatch(openGraphExtras(meta.id));
-      dispatch(
-        markGraphSaved({
-          signature: graphSignature(file.graph.nodes, file.graph.edges),
-          opened: true,
-        }),
-      );
+      if (!file?.pilotRole || selectedGraphId !== meta.id || (stay && file.pilotRole === "viewer")) return false;
+      putSavedGraphOnCanvas(dispatch, meta.id, file);
       if (!stay) {
         navigate("/");
         // Камера полотна осталась от прежнего графа — вписываем новый в экран.
@@ -322,7 +312,9 @@ export const LibraryScreen = () => {
   return (
     <div className={styles.screen}>
       <GraphList
-        items={list}
+        items={visibleList}
+        scope={activeScope}
+        onScopeChange={(next) => { setScope(next); setSelectedId(null); }}
         selectedId={selectedId}
         onSelect={setSelectedId}
         onRename={setRenameTarget}
@@ -339,13 +331,14 @@ export const LibraryScreen = () => {
           <GraphDetails
             key={selectedMeta.id}
             meta={selectedMeta}
-            file={selectedGraph?.meta ? selectedGraph : null}
+            file={selectedGraphId === selectedMeta.id ? selectedGraph : null}
             isLoading={isLoading}
             error={error}
             items={list}
             onOpen={handleOpen}
             onRename={() => setRenameTarget(selectedMeta)}
             onDelete={() => setDeleteTarget(selectedMeta)}
+            onShare={selectedMeta.pilotRole === "owner" ? () => setShareId(selectedMeta.id) : undefined}
             onOpenBase={requestMergeBase}
             onSaveDescription={handleSaveDescription}
             onGoToCanvas={() => {
@@ -365,6 +358,7 @@ export const LibraryScreen = () => {
           </div>
         )}
       </main>
+      {shareId && <GraphShareDialog key={shareId} graphId={shareId} onClose={() => setShareId(null)} />}
 
       <ConfirmUnsavedModal
         open={askBeforeMerge}

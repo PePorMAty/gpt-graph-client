@@ -249,11 +249,12 @@ interface ChatPanelProps {
 export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, readOnly = false }) => {
   const store = useStore<RootState>() as AppStore;
   const graphId = useAppSelector((s) => s.savedGraphs.openedGraphId);
+  const graphUserId = useAppSelector((s) => s.savedGraphs.openedAccess?.userId);
   const graphName = useAppSelector((s) => s.savedGraphs.openedGraphName) ?? "";
   // Первый узел — имя черновика (chatStore.conversationKey); строка, а не
   // массив узлов: перетаскивание панель не перерисовывает.
   const firstNodeId = useAppSelector((s) => s.graph.data.nodes[0]?.id ?? null);
-  const key = conversationKey(graphId, firstNodeId);
+  const key = conversationKey(graphId && graphUserId ? `${graphUserId}:${graphId}` : graphId, firstNodeId);
   // Подпись выбранного узла — только строка: панель не перерисовывается от
   // перетаскивания узлов.
   const selectedLabel = useAppSelector((s) => {

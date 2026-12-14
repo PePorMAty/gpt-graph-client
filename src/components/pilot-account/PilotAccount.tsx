@@ -2,11 +2,13 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   acceptPilotInvite, inviteToPilotGraph, listPilotGraphs, signIn, signOut, usePilotSession, type PilotGraph,
 } from "../../store/api/pilot-auth";
+import { useAppDispatch } from "../../store/hooks";
+import { fetchSavedGraphsThunk } from "../../store/slices/savedGraphSlice";
 import styles from "./PilotAccount.module.css";
 
 const roles = { owner: "Владелец", editor: "Редактор", viewer: "Наблюдатель" };
 
-function InviteForm({ graphId }: { graphId: string }) {
+export function InviteForm({ graphId }: { graphId: string }) {
   const [role, setRole] = useState<"viewer" | "editor">("viewer");
   const [link, setLink] = useState("");
   const [status, setStatus] = useState("");
@@ -44,6 +46,7 @@ export function PilotAccount({ invite, onClose, onOpenGraph, onSignedOut }: {
   onOpenGraph: (graph: PilotGraph) => Promise<boolean>;
   onSignedOut: () => void;
 }) {
+  const dispatch = useAppDispatch();
   const { user } = usePilotSession();
   const dialog = useRef<HTMLDialogElement>(null);
   const [register, setRegister] = useState(Boolean(invite));
@@ -103,9 +106,10 @@ export function PilotAccount({ invite, onClose, onOpenGraph, onSignedOut }: {
           {usingInvite && <button type="button" className={styles.primary} disabled={busy} onClick={() => void run(async () => {
             await acceptPilotInvite(invite);
             setUsingInvite(false);
+            void dispatch(fetchSavedGraphsThunk());
             setListing({ accountId: user.id, graphs: await listPilotGraphs() });
           })}>Принять приглашение</button>}
-          <h3>Мои совместные графы</h3>
+          <h3>Доступные графы</h3>
           <ul className={styles.graphs}>
             {graphs.map((graph) => <li key={graph.id}>
               <div><strong>{graph.name}</strong><small>{roles[graph.pilotRole]}</small></div>

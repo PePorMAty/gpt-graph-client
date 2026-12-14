@@ -40,6 +40,7 @@ interface GraphDetailsProps {
   onOpen: () => void;
   onRename: () => void;
   onDelete: () => void;
+  onShare?: () => void;
   /** Положить выбранный граф на полотно, не уходя из библиотеки. */
   onOpenBase: () => Promise<boolean>;
   /** Перейти на полотно (после объединения). */
@@ -77,6 +78,7 @@ export const GraphDetails = ({
   onOpen,
   onRename,
   onDelete,
+  onShare,
   onOpenBase,
   onGoToCanvas,
   onSaveDescription,
@@ -86,6 +88,8 @@ export const GraphDetails = ({
   const [aboutDraft, setAboutDraft] = useState("");
   const [savingAbout, setSavingAbout] = useState(false);
   const aboutRef = useRef<HTMLTextAreaElement>(null);
+  const canEdit = (file?.pilotRole ?? meta.pilotRole) !== "viewer";
+  const isOwner = (file?.pilotRole ?? meta.pilotRole) === "owner";
 
   const nodes = useMemo(() => file?.graph.nodes ?? [], [file]);
 
@@ -174,7 +178,7 @@ export const GraphDetails = ({
         <div className={styles.detailsTitleWrap}>
           <div className={styles.detailsTitleRow}>
             <h1 className={styles.detailsTitle}>{meta.name}</h1>
-            <button
+            {canEdit && <button
               type="button"
               className={styles.iconBtn}
               onClick={onRename}
@@ -182,10 +186,11 @@ export const GraphDetails = ({
               title="Переименовать граф"
             >
               <PencilIcon size={17} />
-            </button>
+            </button>}
           </div>
           <div className={styles.detailsDate}>
             Обновлён {formatDateTime(meta.updatedAt || meta.createdAt)}
+            {!isOwner && (canEdit ? " · Редактор" : " · Наблюдатель")}
           </div>
         </div>
 
@@ -205,13 +210,14 @@ export const GraphDetails = ({
           >
             Экспорт
           </Button>
-          <Button
+          {onShare && isOwner && <Button onClick={onShare} icon={<LinkIcon size={16} />}>Поделиться</Button>}
+          {isOwner && <Button
             variant="ghost"
             onClick={onDelete}
             icon={<TrashIcon size={16} />}
           >
             Удалить
-          </Button>
+          </Button>}
         </div>
       </header>
 
@@ -230,7 +236,7 @@ export const GraphDetails = ({
         <section className={styles.about}>
           <div className={styles.aboutHead}>
             <h2 className={styles.aboutTitle}>О графе</h2>
-            {!editingAbout && (
+            {canEdit && !editingAbout && (
               <button
                 type="button"
                 className={styles.iconBtn}
@@ -243,7 +249,7 @@ export const GraphDetails = ({
             )}
           </div>
 
-          {editingAbout ? (
+          {canEdit && editingAbout ? (
             <>
               <textarea
                 ref={aboutRef}
@@ -316,14 +322,14 @@ export const GraphDetails = ({
           <IndustryDataIcon size={16} />
           Промышленные данные
         </button>
-        <button
+        {canEdit && <button
           type="button"
           className={`${styles.detailsTab} ${tab === "merge" ? styles.detailsTabActive : ""}`}
           onClick={() => setTab("merge")}
         >
           <BranchIcon size={16} />
           Объединить с графами
-        </button>
+        </button>}
       </nav>
 
       <div className={styles.detailsBody}>
@@ -341,7 +347,7 @@ export const GraphDetails = ({
           />
         )}
 
-        {tab === "merge" && (
+        {canEdit && tab === "merge" && (
           <MergeGraphsTab
             base={meta}
             items={items}

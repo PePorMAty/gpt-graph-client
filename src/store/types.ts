@@ -147,6 +147,7 @@ export interface CreateGraphArgs {
 
 export interface SavedGraphMeta {
   id: string;
+  pilotRole?: GraphRole;
   name: string;
   createdAt: string;
   /** Время последнего обновления/переименования (ISO). Может отсутствовать у старых сейвов. */
@@ -179,8 +180,10 @@ export interface SaveGraphPayload {
   version?: number;
 }
 
+export type GraphRole = "owner" | "editor" | "viewer";
+
 export interface SavedGraphFile {
-  pilotRole?: "owner" | "editor" | "viewer";
+  pilotRole?: GraphRole;
   meta: {
     name: string;
     prompt: string;

@@ -41,8 +41,7 @@ import {
   clearSourcesPool,
   clearGraphError,
 } from "./store/slices/gptSlice";
-import { setOpenedGraph } from "./store/slices/savedGraphSlice";
-import { openGraphExtras, whenProductIdsRestored } from "./store/graphExtras";
+import { whenProductIdsRestored } from "./store/graphExtras";
 import { checkIndustry, industryKey } from "./store/slices/industrySlice";
 import { checkLocalSources } from "./store/slices/localSourcesSlice";
 import { useAppSelector, useAppDispatch } from "./store/hooks";
@@ -222,7 +221,9 @@ interface FlowProps {
    */
   sharedView?: boolean;
   pilotGraph?: boolean;
+  privateGraph?: boolean;
   pilotReadOnly?: boolean;
+  active?: boolean;
 }
 
 /** Состав графа для «верни раскладку»: какие узлы и связи, без мест. */
@@ -232,7 +233,7 @@ function layoutShape(nodes: { id: string }[], edges: Edge[]): string {
   return `${ids}#${links}`;
 }
 
-export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = false }: FlowProps = {}) => {
+export const Flow = ({ sharedView = false, pilotGraph = false, privateGraph = false, pilotReadOnly = false, active = true }: FlowProps = {}) => {
   const dispatch = useAppDispatch();
   const {
     data,
@@ -267,6 +268,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         localStorage.getItem("saved-graph");
       if (!raw) return;
       const saved = JSON.parse(raw);
+      if (saved.openedGraph?.id) return;
       const nodes = saved.nodes;
       const edges = Array.isArray(saved.edges) ? saved.edges : [];
       if (!Array.isArray(nodes) || !nodes.length) return;
@@ -286,14 +288,6 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
           sourcesSeqCounter: saved.sources?.seqCounter,
         }),
       );
-      // Привязка к открытому сохранённому графу переживает перезагрузку —
-      // «Обновить …» продолжит писать в тот же файл.
-      if (saved.openedGraph?.id) {
-        dispatch(setOpenedGraph(saved.openedGraph));
-        // Закладки и история графа лежат на сервере: после перезагрузки
-        // вкладки поднимаем их оттуда, а не начинаем с пустых списков.
-        dispatch(openGraphExtras(saved.openedGraph.id));
-      }
     } catch { /* ignore corrupted data */ }
   }, []);
 
@@ -2181,7 +2175,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   // Удаление выделенных нод клавишей Delete/Backspace (с подтверждением).
   // Игнорируем нажатия в полях ввода, чтобы не удалять ноды при правке текста.
   useEffect(() => {
-    if (readOnly) return;
+    if (readOnly || !active) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Delete" && e.key !== "Backspace") return;
       const target = e.target as HTMLElement | null;
@@ -2200,7 +2194,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [readOnly, data.nodes]);
+  }, [active, readOnly, data.nodes]);
 
   // Сохранение изменённых полей узла (имя/описание).
   // Возвращает true, если что-то действительно было сохранено.
@@ -3746,7 +3740,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   // результат. Сериализация графа на сотни узлов занимает единицы миллисекунд,
   // с debounce 600 мс это незаметно.
   useEffect(() => {
-    if (sharedView || pilotGraph) return;
+    if (sharedView || privateGraph) return;
     const timer = setTimeout(() => {
       try {
         if (!data.nodes.length) {
@@ -3785,7 +3779,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     return () => clearTimeout(timer);
   }, [
     sharedView,
-    pilotGraph,
+    privateGraph,
     data.nodes,
     data.edges,
     leafNodes,
