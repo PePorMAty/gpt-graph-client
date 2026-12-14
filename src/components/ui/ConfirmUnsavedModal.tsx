@@ -8,6 +8,7 @@ interface ConfirmUnsavedModalProps {
   action: string;
   /** Подпись главной кнопки, напр. «Сохранить и открыть». */
   confirmLabel: string;
+  saveAsCopy?: boolean;
   saving?: boolean;
   onCancel: () => void;
   /** Продолжить, не сохраняя текущее полотно. */
@@ -24,6 +25,7 @@ export const ConfirmUnsavedModal = ({
   open,
   action,
   confirmLabel,
+  saveAsCopy = false,
   saving = false,
   onCancel,
   onDiscard,
@@ -31,13 +33,13 @@ export const ConfirmUnsavedModal = ({
 }: ConfirmUnsavedModalProps) => (
   <Modal
     open={open}
-    onClose={onCancel}
+    onClose={() => { if (!saving) onCancel(); }}
     title="Текущий граф не сохранён"
     size="m"
     subtitle="То, что сейчас на полотне, будет заменено."
     footer={
       <>
-        <Button variant="ghost" onClick={onCancel}>
+        <Button variant="ghost" onClick={onCancel} disabled={saving}>
           Отмена
         </Button>
         <Button onClick={onDiscard} disabled={saving}>
@@ -50,8 +52,9 @@ export const ConfirmUnsavedModal = ({
     }
   >
     <p className={styles.text}>
-      На полотне есть изменения, которых нет в сохранённом графе. Сохранить их
-      перед {action}?
+      {saveAsCopy
+        ? `Сохранить текущий граф с изменениями в «Мои графы» как копию перед ${action}?`
+        : `На полотне есть изменения, которых нет в сохранённом графе. Сохранить их перед ${action}?`}
     </p>
   </Modal>
 );

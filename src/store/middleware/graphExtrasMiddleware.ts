@@ -153,7 +153,7 @@ export const graphExtrasMiddleware: Middleware =
       return result;
     }
 
-    if (!graphId) return result;
+    if (!graphId || before.savedGraphs.openedAccess?.role === "viewer") return result;
 
     switch (type) {
       case "history/pushHistory": {

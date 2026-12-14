@@ -17,6 +17,7 @@ interface SaveGraphModalProps {
   title?: string;
   /** Подпись основной кнопки (напр. «Переименовать»). */
   confirmLabel?: string;
+  saving?: boolean;
 }
 
 export const SaveGraphModal: FC<SaveGraphModalProps> = ({
@@ -28,6 +29,7 @@ export const SaveGraphModal: FC<SaveGraphModalProps> = ({
   onUpdate,
   title = "Сохранить граф",
   confirmLabel,
+  saving = false,
 }) => {
   const [name, setName] = useState(defaultName);
 
@@ -41,7 +43,7 @@ export const SaveGraphModal: FC<SaveGraphModalProps> = ({
   return (
     <Modal
       open={isOpen}
-      onClose={onClose}
+      onClose={() => { if (!saving) onClose(); }}
       title={title}
       size={canUpdate ? "m" : "s"}
       subtitle={
@@ -51,17 +53,18 @@ export const SaveGraphModal: FC<SaveGraphModalProps> = ({
       }
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>
             Отмена
           </Button>
           {canUpdate && (
-            <Button onClick={() => onSave(name)}>Сохранить как новый</Button>
+            <Button onClick={() => onSave(name)} disabled={saving}>Сохранить как новый</Button>
           )}
           <Button
             variant="primary"
+            disabled={saving}
             onClick={canUpdate ? onUpdate : () => onSave(name)}
           >
-            {canUpdate
+            {saving ? "Сохраняю…" : canUpdate
               ? `Обновить «${openedName}»`
               : (confirmLabel ?? "Сохранить")}
           </Button>
@@ -76,6 +79,7 @@ export const SaveGraphModal: FC<SaveGraphModalProps> = ({
         className={styles.input}
         type="text"
         value={name}
+        disabled={saving}
         onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && onSave(name)}
         placeholder="Название нового графа (необязательно)"

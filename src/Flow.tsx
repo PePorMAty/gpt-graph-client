@@ -217,6 +217,7 @@ interface FlowProps {
   sharedView?: boolean;
   pilotGraph?: boolean;
   pilotReadOnly?: boolean;
+  viewerGraph?: boolean;
   active?: boolean;
 }
 
@@ -227,7 +228,7 @@ function layoutShape(nodes: { id: string }[], edges: Edge[]): string {
   return `${ids}#${links}`;
 }
 
-export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = false, active = true }: FlowProps = {}) => {
+export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = false, viewerGraph = false, active = true }: FlowProps = {}) => {
   const dispatch = useAppDispatch();
   const {
     data,
@@ -850,6 +851,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   );
   // Единый флаг «только чтение»: шар-ссылка ИЛИ включённый режим просмотра
   const readOnly = sharedView || pilotReadOnly;
+  const chatAvailable = !sharedView && (viewerGraph || (!readOnly && !pilotGraph));
   // Структурные правки заблокированы: просмотр или «только продукты» (там
   // рёбра синтетические, в store их нет). «Фокус» — тоже проекция, но его
   // узлы и рёбра — настоящие из store: правки идут в полный граф, и
@@ -3648,10 +3650,12 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     openedGraphId,
     openedGraphName,
     defaultName: saveDefaultName,
+    copyDefaultName,
     saveNew: saveGraphAsNew,
     updateOpened: updateOpenedGraph,
   } = useSaveGraph();
   const [showSaveGraphModal, setShowSaveGraphModal] = useState(false);
+  const [savingGraph, setSavingGraph] = useState(false);
   const [saveFlash, setSaveFlash] = useState(false);
 
   // Название графа в панели над холстом: имя сохранённого файла, иначе запрос,
@@ -3666,18 +3670,28 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
 
   const handleSaveGraphAsNew = useCallback(
     async (name?: string) => {
-      if (await saveGraphAsNew(name)) {
-        setShowSaveGraphModal(false);
-        flashSaveButton();
+      setSavingGraph(true);
+      try {
+        if (await saveGraphAsNew(name)) {
+          setShowSaveGraphModal(false);
+          flashSaveButton();
+        }
+      } finally {
+        setSavingGraph(false);
       }
     },
     [saveGraphAsNew, flashSaveButton],
   );
 
   const handleUpdateOpenedGraph = useCallback(async () => {
-    if (await updateOpenedGraph()) {
-      setShowSaveGraphModal(false);
-      flashSaveButton();
+    setSavingGraph(true);
+    try {
+      if (await updateOpenedGraph()) {
+        setShowSaveGraphModal(false);
+        flashSaveButton();
+      }
+    } finally {
+      setSavingGraph(false);
     }
   }, [updateOpenedGraph, flashSaveButton]);
 
@@ -3759,7 +3773,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         className={styles.toolbarWrap}
         // Чат открыт — чипы фильтров не заходят под его панель.
         style={
-          chatOpen && !sharedView && !pilotGraph
+          chatOpen && chatAvailable
             ? ({ "--toolbar-right": "calc(var(--chat-right) + var(--w-panel) + var(--s-3))" } as React.CSSProperties)
             : undefined
         }
@@ -3786,7 +3800,8 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         mode={canvasMode}
         onModeChange={setCanvasMode}
         onSave={() => setShowSaveGraphModal(true)}
-        canSave={data.nodes.length > 0}
+        canSave={viewerGraph || data.nodes.length > 0}
+        saveCopyOnly={viewerGraph}
         onClear={() => setShowClearConfirm(true)}
         // В «Фокусе» граф правят, поэтому «Сохранить» есть; «Разложить» и
         // «Очистить» — про полный граф, которого на экране нет.
@@ -3809,7 +3824,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         }}
         codesActive={codesPick !== null}
         canDetermineCodes={data.nodes.some((n) => n.type === "product")}
-        onChat={sharedView || pilotGraph ? undefined : () => setChatOpen((v) => !v)}
+        onChat={chatAvailable ? () => setChatOpen((v) => !v) : undefined}
         chatOpen={chatOpen}
       />
 
@@ -3877,7 +3892,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
           окрестность кадра, иначе на больших графах узлы неразличимы.
           Живёт вне <ReactFlow>, чтобы её клики не доходили до полотна. */}
       {data.nodes.length > 0 && <CanvasMinimap nodes={baseFlowNodes} />}
-      {chatOpen && !sharedView && !pilotGraph && (
+      {chatOpen && chatAvailable && (
         <ChatPanel onClose={closeChat} selectedNodeId={selectedNodeId} readOnly={readOnly} />
       )}
       {codesPick !== null && !codesModal && (
@@ -3917,12 +3932,15 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         </div>
       )}
       <SaveGraphModal
-        isOpen={showSaveGraphModal}
+        isOpen={showSaveGraphModal && (!readOnly || viewerGraph)}
         onClose={() => setShowSaveGraphModal(false)}
         onSave={handleSaveGraphAsNew}
-        defaultName={saveDefaultName}
-        openedName={openedGraphId ? openedGraphName : null}
-        onUpdate={openedGraphId ? handleUpdateOpenedGraph : undefined}
+        defaultName={viewerGraph ? copyDefaultName : saveDefaultName}
+        title={viewerGraph ? "Сохранить копию в «Мои графы»" : undefined}
+        confirmLabel={viewerGraph ? "Сохранить копию" : undefined}
+        onUpdate={openedGraphId && !readOnly ? handleUpdateOpenedGraph : undefined}
+        openedName={openedGraphName}
+        saving={savingGraph}
       />
       {connectMenu &&
         (() => {

@@ -67,7 +67,8 @@ export const LibraryScreen = () => {
   const { nodes: canvasNodes, edges: canvasEdges } = useAppSelector(
     (s) => s.graph.data,
   );
-  const { saveNew, updateOpened } = useSaveGraph();
+  const { saveNew, updateOpened, saveCopyOnly } = useSaveGraph();
+  const saveBeforeLeaving = openedGraphId && !saveCopyOnly ? updateOpened : saveNew;
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [scope, setScope] = useState<"mine" | "shared" | null>(null);
@@ -151,7 +152,7 @@ export const LibraryScreen = () => {
   const saveThenOpen = async () => {
     if (!pendingOpen) return;
     setSavingBeforeOpen(true);
-    const ok = openedGraphId ? await updateOpened() : await saveNew();
+    const ok = await saveBeforeLeaving();
     setSavingBeforeOpen(false);
     if (!ok) return;
     const target = pendingOpen;
@@ -264,7 +265,7 @@ export const LibraryScreen = () => {
 
   const saveThenMerge = async () => {
     setSavingBeforeMerge(true);
-    const ok = openedGraphId ? await updateOpened() : await saveNew();
+    const ok = await saveBeforeLeaving();
     setSavingBeforeMerge(false);
     if (!ok) return; // ошибку показал тост — остаёмся в вопросе
     finishMergeAsk(true);
@@ -363,7 +364,8 @@ export const LibraryScreen = () => {
       <ConfirmUnsavedModal
         open={askBeforeMerge}
         action="объединением графов"
-        confirmLabel="Сохранить и объединить"
+        confirmLabel={saveCopyOnly ? "Сохранить копию и объединить" : "Сохранить и объединить"}
+        saveAsCopy={saveCopyOnly}
         saving={savingBeforeMerge}
         onCancel={() => finishMergeAsk(false)}
         onDiscard={() => finishMergeAsk(true)}
@@ -373,7 +375,8 @@ export const LibraryScreen = () => {
       <ConfirmUnsavedModal
         open={pendingOpen !== null}
         action="открытием другого графа"
-        confirmLabel="Сохранить и открыть"
+        confirmLabel={saveCopyOnly ? "Сохранить копию и открыть" : "Сохранить и открыть"}
+        saveAsCopy={saveCopyOnly}
         saving={savingBeforeOpen}
         onCancel={() => setPendingOpen(null)}
         onDiscard={discardThenOpen}

@@ -180,7 +180,8 @@ function Workspace() {
         >
           {/* При переходах в библиотеку сохраняем полотно и положение камеры. */}
           <div className={`${styles.canvasLayer} ${isGraphScreen ? "" : styles.hiddenCanvas}`} inert={!isGraphScreen}>
-            <Flow active={isGraphScreen && graphAllowed} pilotGraph={pilotCopy} pilotReadOnly={graphReadOnly} />
+            <Flow active={isGraphScreen && graphAllowed} pilotGraph={pilotCopy} pilotReadOnly={graphReadOnly}
+              viewerGraph={graphAllowed && openedAccess?.role === "viewer"} />
           </div>
 
           {panelOpen && panelSection && !graphReadOnly && (

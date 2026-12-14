@@ -33,6 +33,7 @@ interface CanvasToolsProps {
   onModeChange: (mode: CanvasMode) => void;
   onSave: () => void;
   canSave: boolean;
+  saveCopyOnly?: boolean;
   onClear: () => void;
   canClear: boolean;
   /** Пересчитать раскладку узлов по ярусам. */
@@ -42,7 +43,7 @@ interface CanvasToolsProps {
   relayouting?: boolean;
   /** Подсветка кнопки сохранения после успешной записи. */
   saveFlash?: boolean;
-  /** Режим просмотра: доступен только выбор режима указателя. */
+  /** Режим просмотра без инструментов редактирования графа. */
   readOnly?: boolean;
   /** «Определение кодов»: включить (или выключить) выбор продуктов. */
   onDetermineCodes?: () => void;
@@ -64,6 +65,7 @@ export const CanvasTools = ({
   onModeChange,
   onSave,
   canSave,
+  saveCopyOnly = false,
   onClear,
   canClear,
   onRelayout,
@@ -109,11 +111,11 @@ export const CanvasTools = ({
       </div>
     )}
 
-    {!readOnly && (
+    {(!readOnly || saveCopyOnly) && (
       <div className={styles.group}>
         {/* Раскладка — действие над графом, а не режим указателя, поэтому
             стоит в той же группе, что сохранение и очистка. */}
-        <button
+        {!readOnly && <button
           type="button"
           className={`${styles.button} ${relayouting ? styles.buttonBusy : ""}`}
           onClick={onRelayout}
@@ -125,18 +127,18 @@ export const CanvasTools = ({
           }
         >
           <AutoLayoutIcon size={18} />
-        </button>
+        </button>}
         <button
           type="button"
           className={`${styles.button} ${saveFlash ? styles.buttonFlash : ""}`}
           onClick={onSave}
           disabled={!canSave}
-          aria-label="Сохранить граф"
-          data-tooltip="Сохранить граф"
+          aria-label={saveCopyOnly ? "Сохранить копию в «Мои графы»" : "Сохранить граф"}
+          data-tooltip={saveCopyOnly ? "Сохранить копию в «Мои графы»" : "Сохранить граф"}
         >
           <SaveIcon size={18} />
         </button>
-        {onDetermineCodes && (
+        {!readOnly && onDetermineCodes && (
           <button
             type="button"
             className={`${styles.button} ${codesActive ? styles.buttonActive : ""}`}
@@ -149,7 +151,7 @@ export const CanvasTools = ({
             <BarcodeIcon size={18} />
           </button>
         )}
-        <button
+        {!readOnly && <button
           type="button"
           className={`${styles.button} ${styles.buttonDanger}`}
           onClick={onClear}
@@ -158,7 +160,7 @@ export const CanvasTools = ({
           data-tooltip="Очистить полотно"
         >
           <ResetCanvasIcon size={18} />
-        </button>
+        </button>}
       </div>
     )}
   </div>

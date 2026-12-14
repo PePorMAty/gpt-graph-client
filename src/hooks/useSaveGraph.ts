@@ -30,6 +30,8 @@ export function useSaveGraph() {
   const { openedGraphId, openedGraphName, openedGraphVersion, openedAccess } = useAppSelector(
     (s) => s.savedGraphs,
   );
+  const saveCopyOnly = openedAccess?.role === "viewer";
+  const copyDefaultName = `${openedGraphName || originalPrompt || "Граф"} (моя копия)`;
 
   const buildPayload = useCallback(
     (name?: string) =>
@@ -58,12 +60,13 @@ export function useSaveGraph() {
   const saveNew = useCallback(
     async (name?: string): Promise<boolean> => {
       const { user, revision } = getPilotSession();
-      if (!user || (openedGraphId && (openedAccess?.userId !== user.id || openedAccess.revision !== revision || !openedAccess.role || openedAccess.role === "viewer"))) {
+      if (!user || (openedGraphId && (openedAccess?.userId !== user.id || openedAccess.revision !== revision || !openedAccess.role))) {
         showToast("error", user ? "У этого аккаунта нет доступа к сохранению графа." : "Войдите в аккаунт, чтобы сохранить граф.");
         return false;
       }
       try {
-        const res = await saveGraph(buildPayload(name));
+        const newName = saveCopyOnly ? name?.trim() || copyDefaultName : name;
+        const res = await saveGraph(buildPayload(newName));
         if (getPilotSession().revision !== revision) return false;
 
         // Новый файл теперь «открыт» — последующее «Сохранить» предложит его обновить.
@@ -71,7 +74,7 @@ export function useSaveGraph() {
           dispatch(
             setOpenedGraph({
               id: res.file,
-              name: name || (originalPrompt ?? "graph"),
+              name: newName || (originalPrompt ?? "graph"),
               // Сервер с версиями отвечает версией нового графа (1): с ней
               // «Обновить» сверит, не сохранил ли граф кто-то другой.
               version: typeof res.data?.version === "number" ? res.data.version : null,
@@ -89,7 +92,7 @@ export function useSaveGraph() {
         );
         // обновим список, чтобы новый файл появился
         dispatch(fetchSavedGraphsThunk());
-        showToast("success", "Граф сохранён на сервер");
+        showToast("success", saveCopyOnly ? "Копия сохранена в «Мои графы»" : "Граф сохранён на сервер");
         return true;
       } catch (e) {
         console.error(e);
@@ -97,7 +100,7 @@ export function useSaveGraph() {
         return false;
       }
     },
-    [buildPayload, data.nodes, data.edges, dispatch, openedAccess, openedGraphId, originalPrompt],
+    [buildPayload, copyDefaultName, data.nodes, data.edges, dispatch, openedAccess, openedGraphId, originalPrompt, saveCopyOnly],
   );
 
   // Перезаписать открытый сохранённый граф текущим состоянием полотна.
@@ -147,6 +150,8 @@ export function useSaveGraph() {
     openedGraphName,
     openedGraphVersion,
     defaultName: originalPrompt ?? "graph",
+    copyDefaultName,
+    saveCopyOnly,
     hasNodes: data.nodes.length > 0,
     buildPayload,
     saveNew,
