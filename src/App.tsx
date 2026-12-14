@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Routes, Route, useLocation, useNavigate } from "react-router-dom";
 import { ReactFlowProvider } from "@xyflow/react";
-import { useStore } from "react-redux";
 
 import { Flow } from "./Flow";
 import { TopBar } from "./components/top-bar/TopBar";
@@ -17,14 +16,10 @@ import { ToastContainer } from "./components/toast/ToastContainer";
 import { useAppDispatch, useAppSelector } from "./store/hooks";
 import { setBalanceMode } from "./store/slices/materialBalanceSlice";
 import { PilotAccount } from "./components/pilot-account/PilotAccount";
-import { getPilotSession, initializePilotSession, listPilotGraphs, usePilotSession, type PilotGraph } from "./store/api/pilot-auth";
-import { loadSavedGraph } from "./store/api/saved-graph-api";
+import { initializePilotSession, listPilotGraphs, usePilotSession } from "./store/api/pilot-auth";
 import { loadGraphFromFile } from "./store/slices/gptSlice";
 import { clearLibrary, clearOpenedGraph, setOpenedAccess } from "./store/slices/savedGraphSlice";
-import { putSavedGraphOnCanvas } from "./store/openSavedGraph";
-import type { RootState } from "./store/store";
-import { graphSignature } from "./utils/graphSignature";
-import { requestFitView } from "./utils/requestFitView";
+import { useCanvasSession } from "./hooks/useCanvasSession";
 
 import styles from "./styles/App.module.css";
 
@@ -39,7 +34,6 @@ const PANEL_SECTIONS: RailSection[] = [
 
 function Workspace() {
   const location = useLocation();
-  const store = useStore<RootState>();
   const navigate = useNavigate();
   const isGraphScreen = location.pathname === "/";
 
@@ -50,10 +44,11 @@ function Workspace() {
   const auth = usePilotSession();
   const dispatch = useAppDispatch();
   const { openedGraphId, openedAccess } = useAppSelector((state) => state.savedGraphs);
+  const canvasSession = useCanvasSession(openedGraphId);
   const { userId: graphUserId, revision: graphRevision } = openedAccess ?? {};
   const hasSavedGraph = Boolean(openedGraphId);
   const pilotCopy = /^pilot-[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}\.json$/.test(openedGraphId ?? "");
-  const graphAllowed = !hasSavedGraph || Boolean(openedAccess?.userId === auth.user?.id && graphRevision === auth.revision && openedAccess?.role);
+  const graphAllowed = !canvasSession.restoring && (!hasSavedGraph || Boolean(openedAccess?.userId === auth.user?.id && graphRevision === auth.revision && openedAccess?.role));
   const graphReadOnly = hasSavedGraph && (!graphAllowed || openedAccess?.role === "viewer");
 
   useEffect(() => { initializePilotSession(); }, []);
@@ -129,23 +124,8 @@ function Workspace() {
   // Материальный баланс на полотне включается его вкладкой левой панели:
   // открыта — на узлах расчёты, щелчок по преобразованию выбирает его;
   // закрыта — обычное полотно. Чипа над полотном больше нет.
-  const openPilotGraph = async (graph: PilotGraph) => {
-    const account = getPilotSession();
-    if (!account.user) return false;
-    if (graph.id === openedGraphId && graphAllowed) {
-      navigate("/");
-      return true;
-    }
-    const { graph: { data: { nodes, edges } }, savedGraphs: { savedSignature } } = store.getState();
-    if (nodes.length && graphSignature(nodes, edges) !== savedSignature && !window.confirm("Открыть другой граф? Несохранённые изменения текущего полотна будут потеряны.")) return false;
-    const file = await loadSavedGraph(graph.id);
-    if (getPilotSession().revision !== account.revision || !file.pilotRole) return false;
-    putSavedGraphOnCanvas(dispatch, graph.id, file);
-    navigate("/");
-    requestFitView();
-    return true;
-  };
-  const closePilotGraph = () => {
+  const closeSavedGraph = () => {
+    canvasSession.discard();
     if (hasSavedGraph) {
       dispatch(loadGraphFromFile({ nodes: [], edges: [], leafNodes: [], hasMore: false, originalPrompt: null }));
       dispatch(clearOpenedGraph());
@@ -167,9 +147,14 @@ function Workspace() {
 
       {!graphAllowed && isGraphScreen && (
         <div className={styles.pilotLock}>
-          <span>{auth.user && auth.user.id === graphUserId ? "Граф недоступен или проверяется доступ." : "Войдите в тот же аккаунт, чтобы продолжить работу."}</span>
-          <button type="button" onClick={() => setAccountOpen(true)}>Аккаунт</button>
-          <button type="button" onClick={closePilotGraph}>Закрыть граф</button>
+          {canvasSession.restoring && (!canvasSession.waitingForAccount || !auth.available) ? (
+            <span>{canvasSession.error ? "Не удалось восстановить граф." : "Восстанавливаем открытый граф…"}</span>
+          ) : (
+            <span>{auth.user?.id === graphUserId && auth.user ? "Граф недоступен или проверяется доступ." : "Войдите в тот же аккаунт, чтобы продолжить работу."}</span>
+          )}
+          {canvasSession.restoring && canvasSession.error && auth.user && <button type="button" onClick={canvasSession.retry}>Повторить</button>}
+          {auth.available && !auth.user && <button type="button" onClick={() => setAccountOpen(true)}>Войти</button>}
+          <button type="button" onClick={closeSavedGraph}>Закрыть граф</button>
         </div>
       )}
 
@@ -193,13 +178,9 @@ function Workspace() {
               : undefined
           }
         >
-          {/* Полотно смонтировано всегда, «Библиотека» ложится поверх него.
-              Через роутер оно размонтировалось бы при каждом переходе, а на
-              обратном монтировании Flow поднимает граф из автосейва — из-за
-              этого только что открытый сохранённый граф подменялся прежним,
-              а камера улетала в другое место. */}
+          {/* При переходах в библиотеку сохраняем полотно и положение камеры. */}
           <div className={`${styles.canvasLayer} ${isGraphScreen ? "" : styles.hiddenCanvas}`} inert={!isGraphScreen}>
-            <Flow active={isGraphScreen} pilotGraph={pilotCopy} privateGraph={hasSavedGraph} pilotReadOnly={graphReadOnly} />
+            <Flow active={isGraphScreen && graphAllowed} pilotGraph={pilotCopy} pilotReadOnly={graphReadOnly} />
           </div>
 
           {panelOpen && panelSection && !graphReadOnly && (
@@ -228,7 +209,7 @@ function Workspace() {
       {/* Окно «Граф изменили, пока вы работали» — сохраняют и с полотна, и из
           библиотеки, поэтому оно общее. */}
       {graphAllowed && <SaveConflictModal />}
-      {accountOpen && <PilotAccount invite={invite} onOpenGraph={openPilotGraph} onSignedOut={closePilotGraph}
+      {accountOpen && <PilotAccount invite={invite} onSignedOut={closeSavedGraph}
         onClose={() => { setAccountOpen(false); setInvite(""); }} />}
     </div>
   );

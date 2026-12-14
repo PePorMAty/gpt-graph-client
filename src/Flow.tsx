@@ -31,7 +31,6 @@ import {
   addNode,
   setGraphData,
   setProductIds,
-  loadGraphFromFile,
   createStepAlternativeNodes,
   removeStepAlternativeNodes,
   insertTransformationsForNeighbors,
@@ -53,8 +52,6 @@ import { ProductNode, TransformationNode } from "./components/nodes";
 
 import { SaveGraphModal } from "./components/save-graph-modal";
 import { useSaveGraph } from "./hooks/useSaveGraph";
-import { buildSaveGraphPayload } from "./utils/buildSaveGraphPayload";
-import { getLeafNodes } from "./utils/getLeafNodes";
 import { layoutTree } from "./utils/layoutTree";
 import { centerTreeOnRoot } from "./utils/centerTreeOnRoot";
 import { findChainNodeIds } from "./utils/findChainNodeIds";
@@ -79,9 +76,7 @@ import { applyHandlesByGeometry } from "./utils/normalize-edges";
 import { collapseDuplicateTransformations } from "./utils/collapseDuplicateTransformations";
 import { pushHistory } from "./store/slices/historySlice";
 import { enrichSourcesFromNodes } from "./utils/enrichSourcesFromNodes";
-// Автосейв полотна в sessionStorage: страховка от перезагрузки/зависания
-// вкладки, а не постоянное хранилище (постоянное — сохранение на сервер).
-import { clearCanvas, AUTOSAVE_KEY } from "./utils/clearCanvas";
+import { clearCanvas } from "./utils/clearCanvas";
 import { resolveProductIds } from "./utils/resolveProductIds";
 import { readProductId } from "./utils/productIdentity";
 import { GraphToolbar } from "./components/graph-toolbar/GraphToolbar";
@@ -221,7 +216,6 @@ interface FlowProps {
    */
   sharedView?: boolean;
   pilotGraph?: boolean;
-  privateGraph?: boolean;
   pilotReadOnly?: boolean;
   active?: boolean;
 }
@@ -233,7 +227,7 @@ function layoutShape(nodes: { id: string }[], edges: Edge[]): string {
   return `${ids}#${links}`;
 }
 
-export const Flow = ({ sharedView = false, pilotGraph = false, privateGraph = false, pilotReadOnly = false, active = true }: FlowProps = {}) => {
+export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = false, active = true }: FlowProps = {}) => {
   const dispatch = useAppDispatch();
   const {
     data,
@@ -242,8 +236,6 @@ export const Flow = ({ sharedView = false, pilotGraph = false, privateGraph = fa
     rootId,
     source,
     chainBuild,
-    leafNodes,
-    hasMore,
     originalPrompt,
   } = useAppSelector((store) => store.graph);
   const sourcesByNodeId = useAppSelector((s) => s.sources.byNodeId);
@@ -254,42 +246,6 @@ export const Flow = ({ sharedView = false, pilotGraph = false, privateGraph = fa
   const rfStore = useStoreApi();
   const updateNodeInternals = useUpdateNodeInternals();
   const hasFittedView = useRef(false);
-
-  useEffect(() => {
-    // В режиме просмотра по ссылке граф приходит с сервера — не перетираем его
-    // содержимым автосейва.
-    if (sharedView) return;
-    try {
-      // Автосейв текущей сессии приоритетнее устаревшего ручного
-      // localStorage-сейва (кнопка теперь сохраняет на сервер, но старый
-      // сейв у пользователей мог остаться — не теряем его).
-      const raw =
-        sessionStorage.getItem(AUTOSAVE_KEY) ??
-        localStorage.getItem("saved-graph");
-      if (!raw) return;
-      const saved = JSON.parse(raw);
-      if (saved.openedGraph?.id) return;
-      const nodes = saved.nodes;
-      const edges = Array.isArray(saved.edges) ? saved.edges : [];
-      if (!Array.isArray(nodes) || !nodes.length) return;
-      // loadGraphFromFile (а не setGraphData): восстанавливает rootId, пул
-      // источников и реестр цветов легенды по данным узлов.
-      dispatch(
-        loadGraphFromFile({
-          nodes,
-          edges,
-          leafNodes: Array.isArray(saved.leaf_nodes)
-            ? saved.leaf_nodes
-            : getLeafNodes(nodes, edges),
-          hasMore: !!saved.has_more,
-          originalPrompt:
-            typeof saved.prompt === "string" ? saved.prompt : null,
-          sourcesPool: saved.sources?.pool,
-          sourcesSeqCounter: saved.sources?.seqCounter,
-        }),
-      );
-    } catch { /* ignore corrupted data */ }
-  }, []);
 
   // --- keep a live ref so timeouts always see the latest nodes ---
   const nodesRef = useRef(data.nodes);
@@ -1138,7 +1094,6 @@ export const Flow = ({ sharedView = false, pilotGraph = false, privateGraph = fa
     (s) => s.graph.stepChainSessions,
   );
   const sourcesPool = useAppSelector((s) => s.graph.sourcesPool);
-  const sourcesSeqCounter = useAppSelector((s) => s.graph.sourcesSeqCounter);
   const needsFreshSources = useAppSelector((s) => s.graph.needsFreshSources);
   const stepSessionKey = (nodeId: string, dir: BuildDirection) =>
     `step::${nodeId}::${dir}`;
@@ -3692,7 +3647,6 @@ export const Flow = ({ sharedView = false, pilotGraph = false, privateGraph = fa
   const {
     openedGraphId,
     openedGraphName,
-    openedGraphVersion,
     defaultName: saveDefaultName,
     saveNew: saveGraphAsNew,
     updateOpened: updateOpenedGraph,
@@ -3733,64 +3687,6 @@ export const Flow = ({ sharedView = false, pilotGraph = false, privateGraph = fa
   useEffect(() => {
     if (saveConflict) setShowSaveGraphModal(false);
   }, [saveConflict]);
-
-  // ─── Автосейв в sessionStorage ───
-  // Каждое изменение графа (с debounce — drag генерирует десятки событий в
-  // секунду) пишем в sessionStorage: перезагрузка/зависание вкладки не теряет
-  // результат. Сериализация графа на сотни узлов занимает единицы миллисекунд,
-  // с debounce 600 мс это незаметно.
-  useEffect(() => {
-    if (sharedView || privateGraph) return;
-    const timer = setTimeout(() => {
-      try {
-        if (!data.nodes.length) {
-          // Пустое полотно (например, после очистки) — автосейв не нужен.
-          sessionStorage.removeItem(AUTOSAVE_KEY);
-          return;
-        }
-        const payload = buildSaveGraphPayload({
-          originalPrompt,
-          nodes: data.nodes,
-          edges: data.edges,
-          leafNodes,
-          hasMore,
-          sourcesPool,
-          sourcesSeqCounter,
-        });
-        sessionStorage.setItem(
-          AUTOSAVE_KEY,
-          JSON.stringify({
-            ...payload,
-            ...(openedGraphId
-              ? {
-                  openedGraph: {
-                    id: openedGraphId,
-                    name: openedGraphName ?? "",
-                    // Версия, с которой граф открыли: после перезагрузки
-                    // вкладки «Обновить» сверит её, как и до неё.
-                    version: openedGraphVersion,
-                  },
-                }
-              : {}),
-          }),
-        );
-      } catch { /* квота/приватный режим — автосейв не критичен */ }
-    }, 600);
-    return () => clearTimeout(timer);
-  }, [
-    sharedView,
-    privateGraph,
-    data.nodes,
-    data.edges,
-    leafNodes,
-    hasMore,
-    originalPrompt,
-    sourcesPool,
-    sourcesSeqCounter,
-    openedGraphId,
-    openedGraphName,
-    openedGraphVersion,
-  ]);
 
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [savingBeforeClear, setSavingBeforeClear] = useState(false);

@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  acceptPilotInvite, inviteToPilotGraph, listPilotGraphs, signIn, signOut, usePilotSession, type PilotGraph,
+  acceptPilotInvite, inviteToPilotGraph, signIn, signOut, usePilotSession,
 } from "../../store/api/pilot-auth";
 import { useAppDispatch } from "../../store/hooks";
 import { fetchSavedGraphsThunk } from "../../store/slices/savedGraphSlice";
+import { showToast } from "../toast/toastStore";
 import styles from "./PilotAccount.module.css";
-
-const roles = { owner: "Владелец", editor: "Редактор", viewer: "Наблюдатель" };
 
 export function InviteForm({ graphId }: { graphId: string }) {
   const [role, setRole] = useState<"viewer" | "editor">("viewer");
@@ -40,36 +39,21 @@ export function InviteForm({ graphId }: { graphId: string }) {
   );
 }
 
-export function PilotAccount({ invite, onClose, onOpenGraph, onSignedOut }: {
+export function PilotAccount({ invite, onClose, onSignedOut }: {
   invite: string;
   onClose: () => void;
-  onOpenGraph: (graph: PilotGraph) => Promise<boolean>;
   onSignedOut: () => void;
 }) {
   const dispatch = useAppDispatch();
   const { user } = usePilotSession();
   const dialog = useRef<HTMLDialogElement>(null);
   const [register, setRegister] = useState(Boolean(invite));
-  const [listing, setListing] = useState<{ accountId: string; graphs: PilotGraph[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
-  const [usingInvite, setUsingInvite] = useState(Boolean(invite));
-  const [inviteGraph, setInviteGraph] = useState<string | null>(null);
-  const accountId = user?.id;
-  const graphs = listing?.accountId === accountId ? (listing?.graphs ?? []) : [];
 
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
-
-  useEffect(() => {
-    let active = true;
-    if (accountId) void listPilotGraphs().then(
-      (items) => { if (active) setListing({ accountId, graphs: items }); },
-      () => { if (active) setStatus("Не удалось загрузить совместные графы."); },
-    );
-    return () => { active = false; };
-  }, [accountId]);
 
   async function run(action: () => Promise<void>) {
     if (busy) return;
@@ -89,8 +73,8 @@ export function PilotAccount({ invite, onClose, onOpenGraph, onSignedOut }: {
       const name = String(fields.get("name") ?? "").trim();
       if (register && !name) throw new Error("Введите имя.");
       await signIn({ email, password, ...(register ? { name, invite } : {}) });
-      if (register) setUsingInvite(false);
-      if (!invite) onClose();
+      if (register) showToast("success", "Граф доступен в библиотеке");
+      if (register || !invite) onClose();
     });
   }
 
@@ -103,21 +87,12 @@ export function PilotAccount({ invite, onClose, onOpenGraph, onSignedOut }: {
       {user ? (
         <div className={styles.form}>
           <p>{user.name} · {user.email}{user.siteRole === "admin" ? " · Администратор" : ""}</p>
-          {usingInvite && <button type="button" className={styles.primary} disabled={busy} onClick={() => void run(async () => {
+          {invite && <button type="button" className={styles.primary} disabled={busy} onClick={() => void run(async () => {
             await acceptPilotInvite(invite);
-            setUsingInvite(false);
             void dispatch(fetchSavedGraphsThunk());
-            setListing({ accountId: user.id, graphs: await listPilotGraphs() });
+            showToast("success", "Граф доступен в библиотеке");
+            onClose();
           })}>Принять приглашение</button>}
-          <h3>Доступные графы</h3>
-          <ul className={styles.graphs}>
-            {graphs.map((graph) => <li key={graph.id}>
-              <div><strong>{graph.name}</strong><small>{roles[graph.pilotRole]}</small></div>
-              <button type="button" disabled={busy} onClick={() => void run(async () => { if (await onOpenGraph(graph)) onClose(); })}>Открыть</button>
-              {graph.pilotRole === "owner" && <button type="button" onClick={() => setInviteGraph(inviteGraph === graph.id ? null : graph.id)}>Пригласить</button>}
-            </li>)}
-          </ul>
-          {inviteGraph && <InviteForm key={inviteGraph} graphId={inviteGraph} />}
           <button type="button" disabled={busy} onClick={() => void run(async () => {
             await signOut();
             onSignedOut();

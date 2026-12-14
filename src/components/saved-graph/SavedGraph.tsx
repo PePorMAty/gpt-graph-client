@@ -166,8 +166,6 @@ export const SavedGraph = () => {
   };
 
   const openPartial = async () => {
-    // Частичное открытие даёт подграф — это уже не «тот же файл», отвязываем.
-    dispatch(clearOpenedGraph());
     setShowOpenModal(false);
     // Модалка выбора узла читает selectedGraph из стора — дождёмся загрузки.
     const graph = await awaitSelectedGraph();
@@ -202,6 +200,8 @@ export const SavedGraph = () => {
       }),
     );
 
+    // Подграф становится отдельным полотном после загрузки его узлов.
+    dispatch(clearOpenedGraph());
     setShowSelectDepth(false);
     setSelectedNodeId(null);
     navigate("/");
