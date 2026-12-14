@@ -910,6 +910,12 @@ const gptSlice = createSlice({
 
       state.data.nodes.push(newNode);
     },
+    appendLiveNodes(state, { payload }: PayloadAction<CustomNode[]>) {
+      const existing = new Set(state.data.nodes.map((node) => node.id));
+      const additions = payload.filter((node) => !existing.has(node.id));
+      state.data.nodes.push(...additions);
+      state.leafNodes = getLeafNodes(state.data.nodes, state.data.edges);
+    },
     loadGraphFromFile: (
       state,
       action: PayloadAction<{
@@ -2238,6 +2244,7 @@ const gptSlice = createSlice({
 });
 
 export const {
+  appendLiveNodes,
   restoreMaterialBalances,
   connectWithFlow,
   updateNodeData,

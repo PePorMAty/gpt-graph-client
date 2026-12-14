@@ -40,6 +40,7 @@ interface SavedGraphsState {
    * null — сервер без версий или граф ещё не сохраняли: без проверки.
    */
   openedGraphVersion: number | null;
+  openedLiveSync: boolean;
   openedAccess: OpenedGraphAccess | null;
   /**
    * «Обновить» получил 409: граф изменили, пока его правили. Пока не null,
@@ -67,6 +68,7 @@ const initialState: SavedGraphsState = {
   openedGraphId: null,
   openedGraphName: null,
   openedGraphVersion: null,
+  openedLiveSync: false,
   openedAccess: null,
   saveConflict: null,
   savedAt: null,
@@ -181,13 +183,14 @@ const savedGraphsSlice = createSlice({
     // Запомнить, какой сохранённый файл сейчас открыт на полотне (для «Обновить»).
     setOpenedGraph(
       state,
-      action: { payload: { id: string; name: string; version?: number | null; access?: OpenedGraphAccess } },
+      action: { payload: { id: string; name: string; version?: number | null; access?: OpenedGraphAccess; liveSync?: boolean } },
     ) {
       state.openedGraphId = action.payload.id;
       state.openedGraphName = action.payload.name;
       state.openedGraphVersion =
         typeof action.payload.version === "number" ? action.payload.version : null;
       state.openedAccess = action.payload.access ?? null;
+      state.openedLiveSync = action.payload.liveSync === true;
       state.saveConflict = null;
     },
     /** Закрыть окно конфликта сохранения (выбор сделан или отменён). */
@@ -196,6 +199,11 @@ const savedGraphsSlice = createSlice({
     },
     setOpenedAccess(state, { payload }: { payload: { id: string; access: OpenedGraphAccess } }) {
       if (state.openedGraphId === payload.id) state.openedAccess = payload.access;
+    },
+    setLiveVersion(state, { payload }: { payload: { id: string; version: number } }) {
+      if (state.openedGraphId === payload.id && (state.openedGraphVersion ?? 0) < payload.version) {
+        state.openedGraphVersion = payload.version;
+      }
     },
     clearLibrary(state) {
       state.list = [];
@@ -210,6 +218,7 @@ const savedGraphsSlice = createSlice({
       state.openedGraphId = null;
       state.openedGraphName = null;
       state.openedGraphVersion = null;
+      state.openedLiveSync = false;
       state.openedAccess = null;
       state.saveConflict = null;
       state.savedAt = null;
@@ -336,12 +345,14 @@ const savedGraphsSlice = createSlice({
         state.openedGraphId = null;
         state.openedGraphName = null;
         state.openedGraphVersion = null;
+        state.openedLiveSync = false;
         state.openedAccess = null;
       });
   },
 });
 
 export const {
+  setLiveVersion,
   clearSelectedGraph,
   setOpenedGraph,
   setOpenedAccess,

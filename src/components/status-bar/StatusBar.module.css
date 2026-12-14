@@ -127,3 +127,7 @@
   color: var(--c-text-faint);
   font-variant-numeric: tabular-nums;
 }
+.liveStatus {
+  color: var(--c-text-muted);
+  font-size: var(--fs-sm);
+}

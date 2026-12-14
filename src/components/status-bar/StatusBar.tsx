@@ -22,6 +22,14 @@ import {
   ZoomOutIcon,
 } from "../icons";
 import styles from "./StatusBar.module.css";
+import type { LiveGraphStatus } from "../../hooks/useLiveGraph";
+
+const liveLabels = {
+  connecting: "Подключение…",
+  ready: "Совместная работа",
+  offline: "Восстанавливаем связь…",
+  snapshot: "Есть новая версия. Откройте граф заново.",
+};
 
 function formatTime(iso: string): string {
   const d = new Date(iso);
@@ -35,6 +43,7 @@ interface StatusBarProps {
    * масштаб, без строки о сохранении.
    */
   readOnly?: boolean;
+  liveStatus?: LiveGraphStatus;
 }
 
 /**
@@ -45,7 +54,7 @@ interface StatusBarProps {
  * на объединённых графах в несколько сотен узлов «всего узлов» ни о чём не
  * говорит, а «сколько сейчас на экране» — говорит.
  */
-export const StatusBar = ({ readOnly = false }: StatusBarProps) => {
+export const StatusBar = ({ readOnly = false, liveStatus }: StatusBarProps) => {
   const { zoomIn, zoomOut, fitView } = useReactFlow();
   const viewport = useViewport();
   const width = useStore((s) => s.width);
@@ -167,6 +176,7 @@ export const StatusBar = ({ readOnly = false }: StatusBarProps) => {
           </button>
         </div>
 
+        {liveStatus && <span className={styles.liveStatus} role="status">{liveLabels[liveStatus]}</span>}
         {!readOnly && (
           <span
             className={`${styles.save} ${dirty ? styles.saveDirty : ""}`}

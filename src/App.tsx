@@ -20,6 +20,7 @@ import { initializePilotSession, listPilotGraphs, usePilotSession } from "./stor
 import { loadGraphFromFile } from "./store/slices/gptSlice";
 import { clearLibrary, clearOpenedGraph, setOpenedAccess } from "./store/slices/savedGraphSlice";
 import { useCanvasSession } from "./hooks/useCanvasSession";
+import { useLiveGraph } from "./hooks/useLiveGraph";
 
 import styles from "./styles/App.module.css";
 
@@ -43,13 +44,14 @@ function Workspace() {
   const [invite, setInvite] = useState("");
   const auth = usePilotSession();
   const dispatch = useAppDispatch();
-  const { openedGraphId, openedAccess } = useAppSelector((state) => state.savedGraphs);
+  const { openedGraphId, openedAccess, openedLiveSync } = useAppSelector((state) => state.savedGraphs);
   const canvasSession = useCanvasSession(openedGraphId);
   const { userId: graphUserId, revision: graphRevision } = openedAccess ?? {};
   const hasSavedGraph = Boolean(openedGraphId);
   const pilotCopy = /^pilot-[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}\.json$/.test(openedGraphId ?? "");
   const graphAllowed = !canvasSession.restoring && (!hasSavedGraph || Boolean(openedAccess?.userId === auth.user?.id && graphRevision === auth.revision && openedAccess?.role));
   const graphReadOnly = hasSavedGraph && (!graphAllowed || openedAccess?.role === "viewer");
+  const live = useLiveGraph(openedLiveSync && graphAllowed ? openedGraphId : null, auth.revision);
 
   useEffect(() => { initializePilotSession(); }, []);
   useEffect(() => { if (!auth.user) dispatch(clearLibrary()); }, [auth.user, dispatch]);
@@ -181,7 +183,7 @@ function Workspace() {
           {/* При переходах в библиотеку сохраняем полотно и положение камеры. */}
           <div className={`${styles.canvasLayer} ${isGraphScreen ? "" : styles.hiddenCanvas}`} inert={!isGraphScreen}>
             <Flow active={isGraphScreen && graphAllowed} pilotGraph={pilotCopy} pilotReadOnly={graphReadOnly}
-              viewerGraph={graphAllowed && openedAccess?.role === "viewer"} />
+              viewerGraph={graphAllowed && openedAccess?.role === "viewer"} addLiveNode={live.addNode} />
           </div>
 
           {panelOpen && panelSection && !graphReadOnly && (
@@ -204,7 +206,7 @@ function Workspace() {
         </div>
       </div>
 
-      {isGraphScreen && graphAllowed && <StatusBar />}
+      {isGraphScreen && graphAllowed && <StatusBar liveStatus={live.status} />}
 
       {!hasSavedGraph && <ShareGraphModal isOpen={shareOpen} onClose={() => setShareOpen(false)} />}
       {/* Окно «Граф изменили, пока вы работали» — сохраняют и с полотна, и из

@@ -32,7 +32,7 @@ export function putSavedGraphOnCanvas(dispatch: AppDispatch, id: string, file: S
     sourcesPool: (payload?.sources ?? file.state.sources)?.pool,
     sourcesSeqCounter: (payload?.sources ?? file.state.sources)?.seqCounter,
   }));
-  dispatch(setOpenedGraph({ id, name: file.meta.name, version: restored?.version ?? file.meta.version ?? null,
+  dispatch(setOpenedGraph({ id, name: file.meta.name, version: restored?.version ?? file.meta.version ?? null, liveSync: file.liveSync,
     access: { userId: user.id, revision, role: file.pilotRole } }));
   dispatch(openGraphExtras(id));
   dispatch(markGraphSaved({ signature: graphSignature(file.graph.nodes, file.graph.edges), opened: true }));

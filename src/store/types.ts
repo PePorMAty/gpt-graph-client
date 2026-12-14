@@ -185,6 +185,7 @@ export type GraphRole = "owner" | "editor" | "viewer";
 
 export interface SavedGraphFile {
   pilotRole?: GraphRole;
+  liveSync?: boolean;
   meta: {
     name: string;
     prompt: string;

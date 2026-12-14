@@ -74,6 +74,8 @@ function refreshSession() {
   return refreshPromise;
 }
 
+export const refreshPilotSession = refreshSession;
+
 export function initializePilotSession() {
   if (initialized || !base() || new URL(base(), window.location.href).origin !== window.location.origin) return;
   initialized = true;

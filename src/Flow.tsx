@@ -52,6 +52,7 @@ import { ProductNode, TransformationNode } from "./components/nodes";
 
 import { SaveGraphModal } from "./components/save-graph-modal";
 import { useSaveGraph } from "./hooks/useSaveGraph";
+import type { LiveNodeInput } from "./hooks/useLiveGraph";
 import { layoutTree } from "./utils/layoutTree";
 import { centerTreeOnRoot } from "./utils/centerTreeOnRoot";
 import { findChainNodeIds } from "./utils/findChainNodeIds";
@@ -219,6 +220,7 @@ interface FlowProps {
   pilotReadOnly?: boolean;
   viewerGraph?: boolean;
   active?: boolean;
+  addLiveNode?: (input: LiveNodeInput) => Promise<void>;
 }
 
 /** Состав графа для «верни раскладку»: какие узлы и связи, без мест. */
@@ -228,7 +230,7 @@ function layoutShape(nodes: { id: string }[], edges: Edge[]): string {
   return `${ids}#${links}`;
 }
 
-export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = false, viewerGraph = false, active = true }: FlowProps = {}) => {
+export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = false, viewerGraph = false, active = true, addLiveNode }: FlowProps = {}) => {
   const dispatch = useAppDispatch();
   const {
     data,
@@ -1813,21 +1815,17 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   // Узел появляется там, где вызвали меню, а не в центре экрана.
   const handleAddNodeAt = useCallback(
     (type: "product" | "transformation") => {
-      if (!paneMenu) return;
+      if (!paneMenu || readOnly) return;
       const id = crypto.randomUUID();
       // Ни с чем не связанный узел в окрестность фокуса не попал бы —
       // держим его на экране до выхода из режима, чтобы было что связывать.
       if (focusStateRef.current) focusExtraIdsRef.current.add(id);
-      dispatch(
-        addNode({
-          type,
-          id,
-          position: toGraphPosition({ x: paneMenu.x, y: paneMenu.y }),
-        }),
-      );
+      const node = { type, id, position: toGraphPosition({ x: paneMenu.x, y: paneMenu.y }) };
+      if (addLiveNode) void addLiveNode(node);
+      else dispatch(addNode(node));
       setPaneMenu(null);
     },
-    [paneMenu, dispatch, toGraphPosition],
+    [paneMenu, readOnly, addLiveNode, dispatch, toGraphPosition],
   );
 
   /** Поставить или снять закладку на узле. */
