@@ -16,7 +16,7 @@ import { ToastContainer } from "./components/toast/ToastContainer";
 import { useAppDispatch, useAppSelector } from "./store/hooks";
 import { setBalanceMode } from "./store/slices/materialBalanceSlice";
 import { PilotAccount } from "./components/pilot-account/PilotAccount";
-import { initializePilotSession, listPilotGraphs, usePilotSession } from "./store/api/pilot-auth";
+import { initializePilotSession, listPilotGraphs, supportsPilotAuth, usePilotSession } from "./store/api/pilot-auth";
 import { loadGraphFromFile } from "./store/slices/gptSlice";
 import { clearLibrary, clearOpenedGraph, setOpenedAccess } from "./store/slices/savedGraphSlice";
 import { useCanvasSession } from "./hooks/useCanvasSession";
@@ -43,6 +43,7 @@ function Workspace() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [invite, setInvite] = useState("");
   const auth = usePilotSession();
+  const canSignIn = supportsPilotAuth();
   const dispatch = useAppDispatch();
   const { openedGraphId, openedAccess, openedLiveSync } = useAppSelector((state) => state.savedGraphs);
   const canvasSession = useCanvasSession(openedGraphId);
@@ -145,17 +146,17 @@ function Workspace() {
     <div className={styles.shell}>
       <TopBar onShare={hasSavedGraph ? undefined : () => setShareOpen(true)}
         showLibrary={Boolean(auth.user)}
-        account={auth.available ? (auth.user?.name ?? "Войти") : undefined} onAccount={() => setAccountOpen(true)} />
+        account={canSignIn ? (auth.user?.name ?? "Войти") : undefined} onAccount={() => setAccountOpen(true)} />
 
       {!graphAllowed && isGraphScreen && (
         <div className={styles.pilotLock}>
-          {canvasSession.restoring && (!canvasSession.waitingForAccount || !auth.available) ? (
+          {canvasSession.restoring && (!canvasSession.waitingForAccount || !canSignIn) ? (
             <span>{canvasSession.error ? "Не удалось восстановить граф." : "Восстанавливаем открытый граф…"}</span>
           ) : (
             <span>{auth.user?.id === graphUserId && auth.user ? "Граф недоступен или проверяется доступ." : "Войдите в тот же аккаунт, чтобы продолжить работу."}</span>
           )}
           {canvasSession.restoring && canvasSession.error && auth.user && <button type="button" onClick={canvasSession.retry}>Повторить</button>}
-          {auth.available && !auth.user && <button type="button" onClick={() => setAccountOpen(true)}>Войти</button>}
+          {canSignIn && !auth.user && <button type="button" onClick={() => setAccountOpen(true)}>Войти</button>}
           <button type="button" onClick={closeSavedGraph}>Закрыть граф</button>
         </div>
       )}
@@ -198,7 +199,7 @@ function Workspace() {
               {auth.user ? <LibraryScreen key={auth.revision} /> : (
                 <div className={styles.libraryGate}>
                   <p>Войдите, чтобы открыть библиотеку графов.</p>
-                  {auth.available && <button type="button" onClick={() => setAccountOpen(true)}>Войти</button>}
+                  {canSignIn && <button type="button" onClick={() => setAccountOpen(true)}>Войти</button>}
                 </div>
               )}
             </div>

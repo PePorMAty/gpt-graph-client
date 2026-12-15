@@ -5,14 +5,19 @@ import type { GraphRole, SavedGraphMeta } from "../types";
 export type PilotRole = GraphRole;
 export type PilotGraph = SavedGraphMeta & { pilotRole: PilotRole };
 type Account = { id: string; name: string; email: string; siteRole: "user" | "admin" };
-type Session = { available: boolean; user: Account | null; revision: number };
+type Session = { user: Account | null; revision: number };
 
-let session: Session = { available: false, user: null, revision: 0 };
+let session: Session = { user: null, revision: 0 };
 let refreshPromise: Promise<Account | null> | null = null;
 let initialized = false;
 const listeners = new Set<() => void>();
 
 const base = () => import.meta.env.VITE_API_URL;
+export function supportsPilotAuth() {
+  const api = base();
+  return Boolean(api && new URL(api, window.location.href).origin === window.location.origin);
+}
+
 const getSnapshot = () => session;
 export const getPilotSession = getSnapshot;
 const subscribe = (listener: () => void) => {
@@ -21,9 +26,9 @@ const subscribe = (listener: () => void) => {
 };
 export const usePilotSession = () => useSyncExternalStore(subscribe, getSnapshot);
 
-function setSession(user: Account | null, available = true) {
+function setSession(user: Account | null) {
   const changed = session.user?.id !== user?.id;
-  session = { available, user, revision: session.revision + Number(changed) };
+  session = { user, revision: session.revision + Number(changed) };
   listeners.forEach((listener) => listener());
 }
 
@@ -40,8 +45,13 @@ async function call<T>(route: string, body?: object): Promise<T> {
     ...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
     credentials: "same-origin",
     cache: "no-store",
+  }).catch(() => {
+    throw new Error("Не удалось подключиться к сервису входа. Попробуйте ещё раз.");
   });
   if (response.status === 204) return undefined as T;
+  if (response.status >= 500) {
+    throw new AuthError("Сервис входа временно недоступен. Попробуйте ещё раз.", response.status);
+  }
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new AuthError(data?.error || "Сервер не ответил на запрос входа.", response.status);
   return data;
@@ -77,11 +87,11 @@ function refreshSession() {
 export const refreshPilotSession = refreshSession;
 
 export function initializePilotSession() {
-  if (initialized || !base() || new URL(base(), window.location.href).origin !== window.location.origin) return;
+  if (initialized || !supportsPilotAuth()) return;
   initialized = true;
   void refreshSession().catch(() => {});
   window.addEventListener("focus", () => {
-    if (session.available) void refreshSession().catch(() => {});
+    void refreshSession().catch(() => {});
   });
   window.setInterval(() => {
     if (session.user && document.visibilityState === "visible") void refreshSession().catch(() => {});
