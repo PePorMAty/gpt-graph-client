@@ -70,7 +70,7 @@ import { sourcesKey } from "./sourcesSlice";
  * Название технологии из карточки преобразования — или null, если модель его
  * не дала: пусто, «нет данных», абзац вместо названия.
  */
-function technologyNameFromCard(card: unknown): string | null {
+export function technologyNameFromCard(card: unknown): string | null {
   const raw = (card as Record<string, unknown> | null)?.technology_name;
   if (typeof raw !== "string") return null;
   // Точку снимаем и до, и после кавычек: модель пишет и «Название».,
@@ -2107,6 +2107,7 @@ const gptSlice = createSlice({
       });
     builder
       .addCase(fetchProductCard.pending, (state, action) => {
+        if (state.loadSeq !== action.meta.arg.loadSeq) return;
         const nodeId = action.meta.arg.nodeId;
         const node = state.data.nodes.find((n) => n.id === nodeId);
         if (node) {
@@ -2115,6 +2116,7 @@ const gptSlice = createSlice({
         }
       })
       .addCase(fetchProductCard.fulfilled, (state, action) => {
+        if (state.loadSeq !== action.meta.arg.loadSeq || action.meta.arg.publishLive) return;
         const { nodeId, data } = action.payload;
         const node = state.data.nodes.find((n) => n.id === nodeId);
         if (node) {
@@ -2134,6 +2136,7 @@ const gptSlice = createSlice({
         }
       })
       .addCase(fetchProductCard.rejected, (state, action) => {
+        if (state.loadSeq !== action.meta.arg.loadSeq) return;
         const nodeId = action.meta.arg.nodeId;
         const node = state.data.nodes.find((n) => n.id === nodeId);
         if (node) {

@@ -21,6 +21,7 @@ export function graphSignature(nodes: CustomNode[], edges: Edge[]): string {
         String(d.label ?? ""),
         hash(String(d.description ?? "")),
         hash(String(d.aggregatedDescription ?? "")),
+        ...(d.productCard ? [hash(JSON.stringify(d.productCard))] : []),
         Math.round(n.position?.x ?? 0),
         Math.round(n.position?.y ?? 0),
         ...(Array.isArray(d.processFacts) && d.processFacts.length ? [hash(JSON.stringify(d.processFacts))] : []),

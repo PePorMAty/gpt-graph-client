@@ -4,6 +4,7 @@ import type { RootState } from "../store/store";
 import { useAppDispatch } from "../store/hooks";
 import graphReducer, { acceptPendingStep, completeGeneratedStep, insertTransformationsForNeighbors } from "../store/slices/gptSlice";
 import type { BuildActivity, BuildStage, GeneratedChange, ReportBuildActivity, SubmitLiveEdit } from "../store/liveGraphOperations";
+import type { BuildDirection } from "../store/types";
 import { showToast } from "../components/toast/toastStore";
 
 type GraphData = RootState["graph"]["data"];
@@ -56,18 +57,20 @@ export function useGraphBuild(submit: SubmitLiveEdit | undefined, report: Report
 
   const announce = useCallback((run: BuildRun, stage: BuildStage | "clear") => {
     if (runs.current.get(run.key) !== run || !inGraph(run)) return;
-    report?.({ taskId: run.taskId, nodeId: run.nodeId, kind: run.kind, stage });
+    const { taskId, nodeId, kind, direction, relatedNodeIds } = run;
+    report?.({ taskId, nodeId, kind, direction, relatedNodeIds, stage });
     if (stage === "clear" || stage === "done") runs.current.delete(run.key);
   }, [inGraph, report]);
 
-  const begin = useCallback((key: string, nodeId: string, kind: BuildActivity["kind"], stage: BuildStage) => {
+  const begin = useCallback((key: string, nodeId: string, kind: BuildActivity["kind"], stage: BuildStage,
+    direction: BuildDirection, relatedNodeIds?: string[]) => {
     const { savedGraphs, graph } = store.getState();
     const { openedGraphId, openedGraphVersion } = savedGraphs;
     if (!report || !openedGraphId || openedGraphVersion == null) return;
     for (const [id, run] of runs.current) if (!inGraph(run)) runs.current.delete(id);
     const existing = runs.current.get(key);
     const run: BuildRun = {
-      key, kind, stage, nodeId, graphId: openedGraphId, version: openedGraphVersion, loadSeq: graph.loadSeq,
+      key, kind, stage, nodeId, direction, relatedNodeIds, graphId: openedGraphId, version: openedGraphVersion, loadSeq: graph.loadSeq,
       taskId: existing && inGraph(existing) ? existing.taskId : crypto.randomUUID(),
     };
     runs.current.set(key, run);

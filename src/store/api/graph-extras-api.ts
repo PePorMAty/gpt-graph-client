@@ -135,6 +135,7 @@ export async function fetchMaterialBalances(
 ): Promise<Record<string, unknown[]>> {
   const { data } = await axios.get(
     `${base()}/graph-files/${encodeURIComponent(graphId)}/material-balances`,
+    { timeout: 10_000 },
   );
   const items = data?.data;
   return items && typeof items === "object" && !Array.isArray(items)

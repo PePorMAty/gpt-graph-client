@@ -13,6 +13,7 @@
 import { rememberBuildDirection } from "../flow-panel/buildDirection";
 
 export const CHAT_OPEN_CARD = "chat-open-card";
+export const CHAT_FILL_CARD = "chat-fill-card";
 export const CHAT_SHOW_NODES = "chat-show-nodes";
 export const CHAT_CODES = "chat-codes";
 export const CHAT_RENAME = "chat-rename";
@@ -93,6 +94,12 @@ export function runCodesHidden(ids: string[], signal: AbortSignal): Promise<stri
 /** Переименовать узел — как правка названия в карточке. true — переименован. */
 export function requestRename(nodeId: string, label: string): boolean {
   return ask(CHAT_RENAME, { nodeId, label, ok: false }).ok;
+}
+
+export async function requestFillCard(nodeId: string, signal: AbortSignal) {
+  const { result } = ask<{ nodeId: string; signal: AbortSignal; result?: Promise<void> }>(CHAT_FILL_CARD, { nodeId, signal });
+  if (!result) throw new Error("Граф недоступен.");
+  await result;
 }
 
 /** Объединить узел fromId с intoId — как «Объединить» в окне «Такой продукт уже есть». */

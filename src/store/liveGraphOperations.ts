@@ -1,5 +1,6 @@
 import type { Connection, Edge, XYPosition } from "@xyflow/react";
 import type { CustomNode } from "../types";
+import type { BuildDirection, ProductCard } from "./types";
 
 export type LiveNodeInput = {
   id: string;
@@ -16,6 +17,8 @@ export type BuildActivity = {
   taskId: string;
   nodeId: string;
   kind: "step" | "transformation";
+  direction?: BuildDirection;
+  relatedNodeIds?: string[];
   stage: BuildStage;
   actorName: string;
 };
@@ -36,14 +39,17 @@ type BasicChange =
   | { kind: "edit_card"; nodeId: string; fields: CardFields }
   | { kind: "remove_edge"; edgeId: string };
 
-export type LiveRequest = LiveNodeInput | BasicChange | (GeneratedChange & { baseVersion: number; anchorId: string }) | ({
+export type LiveRequest = LiveNodeInput | BasicChange |
+  { kind: "fill_card"; nodeId: string; expectedLabel: string; card: ProductCard; cardKind?: string; label?: string } |
+  (GeneratedChange & { baseVersion: number; anchorId: string }) | ({
   kind: "connect";
   viaTransformation?: boolean;
   replaceEdgeId?: string;
   newNode?: LiveNodeInput;
 } & Connection);
 
-export type LiveEdit = BasicChange | GeneratedChange | {
+export type LiveEdit = BasicChange | GeneratedChange |
+  { kind: "fill_card"; nodeId: string; fields: Partial<CustomNode["data"]> } | {
   kind: "connect";
   addedNodes: CustomNode[];
   addedEdges: Edge[];

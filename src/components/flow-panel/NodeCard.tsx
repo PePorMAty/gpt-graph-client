@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type FC } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FC } from "react";
+import { createPortal } from "react-dom";
 
 import type { DirectionTabProps, FlowPanelProps } from "./types";
 import { FillCardBlock } from "./FillCardBlock";
@@ -145,6 +146,7 @@ export const NodeCard: FC<NodeCardProps> = ({
   const [descEditing, setDescEditing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const buildTitleId = useId();
 
   useDismiss(menuRef, () => setMenuOpen(false), menuOpen);
 
@@ -179,13 +181,13 @@ export const NodeCard: FC<NodeCardProps> = ({
 
   // Esc закрывает окно построения.
   useEffect(() => {
-    if (!buildOpen) return;
+    if (!isOpen || !buildOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setBuildOpen(false);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [buildOpen]);
+  }, [isOpen, buildOpen]);
 
   const hasAggregatedDesc =
     typeof aggregatedDescription === "string" &&
@@ -633,14 +635,20 @@ export const NodeCard: FC<NodeCardProps> = ({
       </div>
 
       {/* ── Построение в модальном окне ── */}
-      {buildOpen && !readOnly && (
-        <div className={styles.modalOverlay} onClick={() => setBuildOpen(false)}>
+      {buildOpen && !readOnly && createPortal(
+        <div className={styles.modalOverlay} onClick={(event) => {
+          event.stopPropagation();
+          setBuildOpen(false);
+        }}>
           <div
             className={styles.modalWindow}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={buildTitleId}
             onClick={(e) => e.stopPropagation()}
           >
             <div className={styles.modalHeader}>
-              <h3 className={styles.modalTitle}>
+              <h3 className={styles.modalTitle} id={buildTitleId}>
                 {isAltNode
                   ? `Построение альтернативы — «${value}»`
                   : `Построение — «${value}»`}
@@ -671,7 +679,8 @@ export const NodeCard: FC<NodeCardProps> = ({
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );

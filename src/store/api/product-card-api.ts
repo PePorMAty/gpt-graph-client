@@ -7,7 +7,7 @@ import { serverReason } from "./serverReason";
 
 export const fetchProductCard = createAsyncThunk<
   { nodeId: string; data: ProductCardResponse },
-  { nodeId: string; customSystemPrompt?: string; selectedFields?: string[]; useWebSearch?: boolean },
+  { nodeId: string; loadSeq: number; publishLive?: boolean; customSystemPrompt?: string; selectedFields?: string[]; useWebSearch?: boolean },
   { state: RootState; rejectValue: string }
 >("graph/fetchProductCard", async ({ nodeId, customSystemPrompt, selectedFields, useWebSearch }, thunkApi) => {
   try {

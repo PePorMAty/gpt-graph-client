@@ -19,13 +19,13 @@ import { loadSavedGraph } from "../../store/api/saved-graph-api";
 import { importChain } from "../../utils/importChain";
 import { lastUndoable, takeBefore } from "./chatUndo";
 import { addBookmark, removeBookmark } from "../../store/slices/bookmarksSlice";
-import { fetchProductCard } from "../../store/api/product-card-api";
 import { cancelAutoStep, startAutoStep, type AutoStepUntil } from "../flow-panel/stepAutopilot";
 import {
   requestAdd,
   requestAutoFocus,
   requestCardTab,
   requestDelete,
+  requestFillCard,
   requestLayout,
   requestMerge,
   requestRename,
@@ -178,7 +178,7 @@ export async function executeProposal(p: ChatProposal, store: AppStore, signal: 
     case "fillcard": {
       if (!exists(p.nodeId)) return gone(p.label);
       try {
-        await store.dispatch(fetchProductCard({ nodeId: p.nodeId }, { signal })).unwrap();
+        await requestFillCard(p.nodeId, signal);
       } catch (e) {
         return { ok: false, text: `карточка ${q(p.label)} не заполнена: ${e instanceof Error ? e.message : String(e)}` };
       }

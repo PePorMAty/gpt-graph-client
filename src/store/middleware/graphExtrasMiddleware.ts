@@ -83,7 +83,13 @@ const pendingBalances = new Map<
   string,
   { graphId: string; nodeId: string; calcs: unknown[] }
 >();
+const writingBalances = new Map<string, Promise<void>>();
 let balancesTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function isBalanceWritePending(graphId: string, nodeId: string) {
+  const key = `${graphId}::${nodeId}`;
+  return pendingBalances.has(key) || writingBalances.has(key);
+}
 
 function flushBalances() {
   if (balancesTimer) clearTimeout(balancesTimer);
@@ -91,13 +97,20 @@ function flushBalances() {
   const batch = [...pendingBalances.values()];
   pendingBalances.clear();
   for (const { graphId, nodeId, calcs } of batch) {
-    putMaterialBalances(graphId, nodeId, calcs).catch((e) => {
-      console.warn("Не удалось сохранить расчёт баланса на сервере", e);
-      showToast(
-        "error",
-        "Расчёт баланса не сохранился на сервере",
-        "На полотне он есть, но при следующем открытии графа его может не быть. Следующая правка расчёта попробует записать снова.",
-      );
+    const key = `${graphId}::${nodeId}`;
+    const write = (writingBalances.get(key) ?? Promise.resolve())
+      .then(() => putMaterialBalances(graphId, nodeId, calcs))
+      .catch((e) => {
+        console.warn("Не удалось сохранить расчёт баланса на сервере", e);
+        showToast(
+          "error",
+          "Расчёт баланса не сохранился на сервере",
+          "На полотне он есть, но при следующем открытии графа его может не быть. Следующая правка расчёта попробует записать снова.",
+        );
+      });
+    writingBalances.set(key, write);
+    void write.then(() => {
+      if (writingBalances.get(key) === write) writingBalances.delete(key);
     });
   }
 }

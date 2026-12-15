@@ -27,6 +27,7 @@ import { restoreMaterialBalances, restoreProductIds } from "./slices/gptSlice";
 import { pullReadyBalances } from "./slices/materialBalanceSlice";
 import { clearHistory, restoreHistory } from "./slices/historySlice";
 import { showToast } from "../components/toast/toastStore";
+import { isBalanceWritePending } from "./middleware/graphExtrasMiddleware";
 
 /**
  * Склеить записи, не допустив повторов по id.
@@ -58,6 +59,8 @@ function mergeById(...lists: HistoryEntry[][]): HistoryEntry[] {
  */
 let productIdsRestored: Promise<void> = Promise.resolve();
 export const whenProductIdsRestored = (): Promise<void> => productIdsRestored;
+let materialBalancesRestored: Promise<void> = Promise.resolve();
+export const whenMaterialBalancesRestored = (): Promise<void> => materialBalancesRestored;
 
 /**
  * Открыт сохранённый граф — поднять его закладки, историю и расчёты
@@ -93,22 +96,30 @@ export const openGraphExtras = createAsyncThunk<
       console.warn("Не удалось загрузить идентификаторы продуктов графа", e);
     });
 
-  const [bookmarks, history, balances] = await Promise.allSettled([
+  const { loadSeq, data: { nodes } } = getState().graph;
+  const initialBalances = new Map(nodes.map(({ id, data }) => [id, data.materialBalances]));
+  const initialBalanceLoad = fetchMaterialBalances(graphId)
+    .then((balances) => {
+      const { graph, savedGraphs } = getState();
+      if (savedGraphs.openedGraphId !== graphId || graph.loadSeq !== loadSeq) return;
+      const fresh = Object.fromEntries(graph.data.nodes.flatMap(({ id, data }) =>
+        Array.isArray(balances[id]) && initialBalances.has(id) && initialBalances.get(id) === data.materialBalances &&
+        !isBalanceWritePending(graphId, id) ? [[id, balances[id]] as const] : [],
+      ));
+      dispatch(restoreMaterialBalances(fresh));
+    })
+    .catch((e) => {
+      console.warn("Не удалось загрузить расчёты баланса графа", e);
+    });
+  materialBalancesRestored = initialBalanceLoad;
+
+  const [bookmarks, history] = await Promise.allSettled([
     fetchBookmarks(graphId),
     fetchHistory(graphId),
-    fetchMaterialBalances(graphId),
+    initialBalanceLoad,
   ]);
   if (getState().savedGraphs.openedGraphId !== graphId) return;
 
-  // Пока ждали ответа, могли открыть другой граф — его узлы чужие расчёты
-  // не получают.
-  if (balances.status === "fulfilled") {
-    if (getState().savedGraphs.openedGraphId === graphId) {
-      dispatch(restoreMaterialBalances(balances.value));
-    }
-  } else {
-    console.warn("Не удалось загрузить расчёты баланса графа", balances.reason);
-  }
   // Расчёты графа на месте — для преобразований без расчёта спросить базу
   // сервера: готовое (в том числе с другого графа) приходит без «Рассчитать».
   if (getState().savedGraphs.openedGraphId === graphId) {

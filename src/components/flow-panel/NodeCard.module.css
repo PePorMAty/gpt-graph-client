@@ -8,7 +8,7 @@
 .card {
   position: fixed;
   top: calc(var(--h-topbar) + var(--s-3));
-  bottom: calc(var(--h-statusbar) + var(--s-3));
+  bottom: calc(var(--h-statusbar) + var(--build-activity-height, 0px) + var(--s-3));
   left: calc(var(--w-rail) * -1 - var(--w-panel) - 40px);
   width: var(--w-panel);
   max-width: calc(100vw - var(--w-rail) - var(--s-6));
@@ -1012,7 +1012,7 @@
   flex-direction: column;
   width: 100%;
   max-width: 760px;
-  max-height: calc(100vh - var(--s-10));
+  max-height: calc(100dvh - var(--s-10));
   background: var(--c-surface);
   border-radius: var(--r-lg);
   box-shadow: var(--sh-xl);

@@ -5,7 +5,10 @@ import type { BuildActivity, LiveOperation, LiveRequest, ReportBuildActivity, Su
 import type { RootState } from "../store/store";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { getPilotSession, refreshPilotSession } from "../store/api/pilot-auth";
-import { appendLiveNodes, applyGeneratedChange, applyLiveConnection, onNodesChange, refreshLiveLeaves, removeEdge, removeNodes, updateNodeData } from "../store/slices/gptSlice";
+import { appendLiveNodes, applyGeneratedChange, applyLiveConnection, onNodesChange, refreshLiveLeaves, removeEdge, removeNodes, restoreMaterialBalances, updateNodeData } from "../store/slices/gptSlice";
+import { fetchMaterialBalances } from "../store/api/graph-extras-api";
+import { whenMaterialBalancesRestored } from "../store/graphExtras";
+import { isBalanceWritePending } from "../store/middleware/graphExtrasMiddleware";
 import { clearStepState } from "../store/slices/sourcesSlice";
 import { markGraphSaved, setLiveVersion, setOpenedAccess, setOpenedLiveSync } from "../store/slices/savedGraphSlice";
 import { graphSignature } from "../utils/graphSignature";
@@ -13,7 +16,7 @@ import { showToast } from "../components/toast/toastStore";
 
 export type LiveGraphStatus = "connecting" | "ready" | "offline" | "snapshot";
 
-type StreamMessage = { type: "ready" | "snapshot" } | { type: "operations"; operations: LiveOperation[] }
+type StreamMessage = { type: "ready" | "snapshot" | "balances-changed" } | { type: "operations"; operations: LiveOperation[] }
   | { type: "build-activity"; tasks: BuildActivity[] };
 
 export function useLiveGraph(graphId: string | null, revision: number) {
@@ -56,6 +59,7 @@ export function useLiveGraph(graphId: string | null, revision: number) {
           dispatch(onNodesChange(change.moves.map(({ id, position }) => ({ type: "position", id, position }))));
           break;
         case "edit_card":
+        case "fill_card":
           dispatch(updateNodeData({ nodeId: change.nodeId, data: change.fields }));
           break;
         case "remove_edge":
@@ -88,6 +92,31 @@ export function useLiveGraph(graphId: string | null, revision: number) {
     let socket: WebSocket | undefined;
     let timer: ReturnType<typeof setTimeout>;
     let delay = 1000;
+    let balancesRequest = 0;
+
+    async function refreshBalances() {
+      const request = ++balancesRequest;
+      await whenMaterialBalancesRestored();
+      if (stopped || request !== balancesRequest) return;
+      const before = new Map(store.getState().graph.data.nodes.filter((node) =>
+        node.type === "transformation" && !isBalanceWritePending(id, node.id),
+      ).map((node) => [node.id, node.data.materialBalances]));
+      try {
+        const balances = await fetchMaterialBalances(id);
+        const { graph, savedGraphs } = store.getState();
+        if (stopped || request !== balancesRequest || savedGraphs.openedGraphId !== id ||
+            graph.loadSeq !== loadSeq || getPilotSession().revision !== revision) return;
+        const changed = Object.fromEntries(graph.data.nodes.flatMap(({ id: nodeId, data }) => {
+          const value = balances[nodeId];
+          return Array.isArray(value) && before.has(nodeId) && before.get(nodeId) === data.materialBalances &&
+            !isBalanceWritePending(id, nodeId) && JSON.stringify(value) !== JSON.stringify(data.materialBalances)
+            ? [[nodeId, value] as const] : [];
+        }));
+        if (Object.keys(changed).length) dispatch(restoreMaterialBalances(changed));
+      } catch {
+        // Переподключение повторно пришлёт уведомление о сохранённых расчётах.
+      }
+    }
 
     const retry = () => {
       if (stopped) return;
@@ -106,7 +135,7 @@ export function useLiveGraph(graphId: string | null, revision: number) {
         url.protocol = "wss:";
         url.searchParams.set("id", id);
         url.searchParams.set("after", String(openedGraphVersion));
-        url.searchParams.set("protocol", "3");
+        url.searchParams.set("protocol", "4");
         const connection = new WebSocket(url);
         socket = connection;
         let needsSnapshot = false;
@@ -123,6 +152,8 @@ export function useLiveGraph(graphId: string | null, revision: number) {
             setStatus("snapshot");
           } else if (message.type === "build-activity") {
             setActivity({ graphId: id, tasks: message.tasks });
+          } else if (message.type === "balances-changed") {
+            void refreshBalances();
           } else if (message.type === "operations" && !apply(message.operations)) {
             connection.close();
           }

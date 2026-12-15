@@ -40,6 +40,7 @@ import {
   mergeBaseSources,
   clearSourcesPool,
   clearGraphError,
+  technologyNameFromCard,
 } from "./store/slices/gptSlice";
 import { whenProductIdsRestored } from "./store/graphExtras";
 import { checkIndustry, industryKey } from "./store/slices/industrySlice";
@@ -95,6 +96,7 @@ import {
   CHAT_UNLAYOUT,
   CHAT_CODES,
   CHAT_DELETE,
+  CHAT_FILL_CARD,
   CHAT_LAYOUT,
   CHAT_MERGE,
   CHAT_OPEN_CARD,
@@ -2068,7 +2070,8 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     ]);
 
     const runKey = `transformation::${anchorId}`;
-    const run = beginGraphBuild(runKey, anchorId, "transformation", "building");
+    const run = beginGraphBuild(runKey, anchorId, "transformation", "building", insertTrState.direction,
+      picked.map((neighbor) => neighbor.neighborNodeId).slice(0, 30));
     setInsertTrState((s) => (s ? { ...s, loading: true, error: null, review: undefined } : s));
     try {
       const result = await dispatch(
@@ -2983,7 +2986,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       const existingSources =
         sourcesPool[poolKey(productName, direction)]?.sources ?? [];
 
-      const run = beginGraphBuild(sKey, nodeId, "step", "sources");
+      const run = beginGraphBuild(sKey, nodeId, "step", "sources", direction);
       const running = dispatch(
         fetchStepSourcesV2({
           nodeId: nodeId,
@@ -3061,7 +3064,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         direction,
       );
 
-      const run = beginGraphBuild(sKey, nodeId, "step", "aggregate");
+      const run = beginGraphBuild(sKey, nodeId, "step", "aggregate", direction);
       void dispatch(
         aggregateStepSources({
           nodeId: nodeId,
@@ -3199,7 +3202,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       const poolSources =
         sourcesPool[poolKey(productName, direction)]?.sources ?? [];
 
-      const run = beginGraphBuild(sKey, nodeId, "step", "building");
+      const run = beginGraphBuild(sKey, nodeId, "step", "building", direction);
       void dispatch(
         buildStep({
           sessionKey: sKey,
@@ -3625,7 +3628,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
             );
             const poolSrcs =
               sourcesPool[poolKey(rootProductName, direction)]?.sources ?? [];
-            const run = beginGraphBuild(altStepSKey, rootNodeId, "step", "building");
+            const run = beginGraphBuild(altStepSKey, rootNodeId, "step", "building", direction, [altNodeId]);
             void dispatch(
               buildStep({
                 sessionKey: altStepSKey,
@@ -3791,24 +3794,61 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     return root ? String(root.data?.label ?? "") : "";
   }, [selectedNode, data.edges, data.nodes]);
 
-  const handleBuildProductCard = useCallback(
-    async (options?: {
+  const buildProductCard = useCallback(
+    async (nodeId: string, options?: {
       customSystemPrompt?: string;
       selectedFields?: string[];
       useWebSearch?: boolean;
-    }) => {
-      if (!selectedNodeId) return;
-      await dispatch(
+    }, signal?: AbortSignal) => {
+      const node = nodesRef.current.find(({ id }) => id === nodeId);
+      if (readOnly || !active || !node) throw new Error("Карточка недоступна для изменения.");
+      const canvas = loadSeqRef.current;
+      const expectedLabel = String(node.data?.label ?? "");
+      const { data: result } = await dispatch(
         fetchProductCard({
-          nodeId: selectedNodeId,
+          nodeId,
+          loadSeq: canvas,
+          publishLive: Boolean(submitLiveEdit),
           customSystemPrompt: options?.customSystemPrompt,
           selectedFields: options?.selectedFields,
           useWebSearch: options?.useWebSearch,
-        }),
+        }, { signal }),
       ).unwrap();
+      if (loadSeqRef.current !== canvas) throw new Error("Граф сменился во время запроса.");
+      if (!submitLiveEdit) return;
+      const { productCard, card_kind } = result;
+      const label = node.type === "transformation" ? technologyNameFromCard(productCard) : null;
+      const saved = await submitLiveEdit({
+        kind: "fill_card", nodeId, expectedLabel, card: productCard, cardKind: card_kind,
+        ...(label && { label }),
+      });
+      if (saved) return;
+      const error = "Не удалось сохранить технологическое описание в общем графе.";
+      if (loadSeqRef.current === canvas &&
+          nodesRef.current.find(({ id }) => id === nodeId)?.data?.productCardStatus === "loading") {
+        dispatch(updateNodeData({ nodeId, data: {
+          productCardStatus: "failed",
+          productCardError: error,
+        }, silent: true }));
+      }
+      throw new Error(error);
     },
-    [dispatch, selectedNodeId],
+    [active, dispatch, readOnly, submitLiveEdit],
   );
+
+  const handleBuildProductCard = useCallback((options?: Parameters<typeof buildProductCard>[1]) => {
+    if (selectedNodeId) void buildProductCard(selectedNodeId, options).catch(() => undefined);
+  }, [buildProductCard, selectedNodeId]);
+
+  useEffect(() => {
+    if (!active) return;
+    const fillCard = (event: Event) => {
+      const { detail } = event as CustomEvent<{ nodeId: string; signal: AbortSignal; result?: Promise<void> }>;
+      detail.result = buildProductCard(detail.nodeId, undefined, detail.signal);
+    };
+    window.addEventListener(CHAT_FILL_CARD, fillCard);
+    return () => window.removeEventListener(CHAT_FILL_CARD, fillCard);
+  }, [active, buildProductCard]);
 
   // ─── Сохранение на сервер (боковая кнопка) ───
   // Та же логика, что у кнопки во вкладке «Сохранённые»: если открыт
@@ -4213,7 +4253,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       )}
       <FlowPanel
         onClose={closePanel}
-        isOpen={isPanelOpen}
+        isOpen={active && isPanelOpen}
         value={tempNodeLabel}
         onChangeValue={handleNodeNameChange}
         descriptionValue={tempNodeDescription}
