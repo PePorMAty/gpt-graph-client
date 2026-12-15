@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { changeGraphMember, listGraphMembers, revokeGraphSharing, type GraphMember } from "../../store/api/pilot-auth";
+import {
+  changeGraphMember, getGraphSharing, revokeGraphSharing, setGraphLiveSync, type GraphLiveSyncSettings, type GraphMember,
+} from "../../store/api/pilot-auth";
 import { useAppDispatch } from "../../store/hooks";
-import { fetchSavedGraphsThunk } from "../../store/slices/savedGraphSlice";
+import { fetchSavedGraphsThunk, setOpenedLiveSync } from "../../store/slices/savedGraphSlice";
 import { InviteForm } from "../pilot-account/PilotAccount";
 import { showToast } from "../toast/toastStore";
 import styles from "../pilot-account/PilotAccount.module.css";
@@ -12,6 +14,7 @@ export function GraphShareDialog({ graphId, onClose }: { graphId: string; onClos
   const dispatch = useAppDispatch();
   const dialog = useRef<HTMLDialogElement>(null);
   const [members, setMembers] = useState<GraphMember[] | null>(null);
+  const [liveSync, setLiveSync] = useState<GraphLiveSyncSettings>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<GraphMember | "all" | null>(null);
@@ -19,12 +22,30 @@ export function GraphShareDialog({ graphId, onClose }: { graphId: string; onClos
   useEffect(() => {
     dialog.current?.showModal();
     let active = true;
-    listGraphMembers(graphId).then(
-      (items) => { if (active) setMembers(items); },
+    getGraphSharing(graphId).then(
+      ({ data, liveSync }) => {
+        if (!active) return;
+        setMembers(data);
+        setLiveSync(liveSync);
+      },
       (reason) => { if (active) setError(reason instanceof Error ? reason.message : "Не удалось загрузить список участников."); },
     );
     return () => { active = false; };
   }, [graphId]);
+
+  async function toggleLiveSync(enabled: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      const settings = await setGraphLiveSync(graphId, enabled);
+      setLiveSync(settings);
+      dispatch(setOpenedLiveSync({ id: graphId, enabled: settings.enabled && settings.available }));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Не удалось изменить настройку синхронизации.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function changeAccess(member: GraphMember | "all", role: "editor" | "viewer" | null) {
     setBusy(true);
@@ -67,8 +88,19 @@ export function GraphShareDialog({ graphId, onClose }: { graphId: string; onClos
         </button>
         <button type="button" disabled={busy} onClick={() => { setConfirm(null); setError(""); }}>Отмена</button>
       </div> : <div className={styles.form}>
-        <h3>У кого есть доступ</h3>
         {error && <p role="alert" className={styles.error}>{error}</p>}
+        {liveSync && <div className={styles.liveSetting}>
+          <label>
+            <input type="checkbox" role="switch" checked={liveSync.enabled && liveSync.available}
+              disabled={busy || !liveSync.available} aria-describedby="graph-live-sync-description"
+              onChange={(event) => void toggleLiveSync(event.target.checked)} />
+            Синхронизация в реальном времени
+          </label>
+          <p id="graph-live-sync-description">{liveSync.available
+            ? "Добавленные через контекстное меню продукты и преобразования сразу видны участникам."
+            : "Синхронизация временно отключена на сервере."}</p>
+        </div>}
+        <h3>У кого есть доступ</h3>
         {members ? (
           <ul className={styles.graphs}>
             {members.map((member) => <li key={member.id}>

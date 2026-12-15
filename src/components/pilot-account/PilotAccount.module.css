@@ -36,4 +36,23 @@
 .graphs li { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 8px 0; border-bottom: 1px solid var(--c-border); }
 .graphs li div { flex: 1 1 160px; overflow-wrap: anywhere; }
 .graphs small { display: block; }
+.liveSetting {
+  display: grid;
+  gap: var(--s-2);
+  padding-bottom: var(--s-3);
+  border-bottom: 1px solid var(--c-border);
+}
+.liveSetting label {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--c-text);
+}
+.liveSetting input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--c-brand);
+}
+.liveSetting p { color: var(--c-text-muted); font-size: var(--fs-sm); }
 .dialog .error { margin-top: 12px; color: var(--c-danger, #b42318); }

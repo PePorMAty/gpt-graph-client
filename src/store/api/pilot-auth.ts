@@ -164,13 +164,18 @@ export const acceptInviteNotification = (id: string) => authorizedCall<void>(`in
 
 export type GraphMember = { id: string; name: string; email: string; role: GraphRole };
 
-export async function listGraphMembers(graphId: string) {
-  return (await authorizedCall<{ data: GraphMember[] }>(`graph-access/${encodeURIComponent(graphId)}`)).data;
+export type GraphLiveSyncSettings = { enabled: boolean; available: boolean };
+
+export function getGraphSharing(graphId: string) {
+  return authorizedCall<{ data: GraphMember[]; liveSync?: GraphLiveSyncSettings }>(`graph-access/${encodeURIComponent(graphId)}`);
 }
 
-export async function getMyGraphRole(graphId: string) {
-  return (await authorizedCall<{ role: GraphRole | null }>(`graph-access/${encodeURIComponent(graphId)}/me`)).role;
+export function getMyGraphAccess(graphId: string) {
+  return authorizedCall<{ role: GraphRole | null; liveSync?: boolean }>(`graph-access/${encodeURIComponent(graphId)}/me`);
 }
+
+export const setGraphLiveSync = (graphId: string, enabled: boolean) =>
+  authorizedCall<GraphLiveSyncSettings>(`graph-access/${encodeURIComponent(graphId)}/live-sync`, { enabled });
 
 export const changeGraphMember = (graphId: string, userId: string, role: Exclude<GraphRole, "owner"> | null) =>
   authorizedCall<void>(`graph-access/${encodeURIComponent(graphId)}/${encodeURIComponent(userId)}`, { role });

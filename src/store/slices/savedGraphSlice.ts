@@ -200,6 +200,9 @@ const savedGraphsSlice = createSlice({
     setOpenedAccess(state, { payload }: { payload: { id: string; access: OpenedGraphAccess } }) {
       if (state.openedGraphId === payload.id) state.openedAccess = payload.access;
     },
+    setOpenedLiveSync(state, { payload }: { payload: { id: string; enabled: boolean } }) {
+      if (state.openedGraphId === payload.id) state.openedLiveSync = payload.enabled;
+    },
     setLiveVersion(state, { payload }: { payload: { id: string; version: number } }) {
       if (state.openedGraphId === payload.id && (state.openedGraphVersion ?? 0) < payload.version) {
         state.openedGraphVersion = payload.version;
@@ -356,6 +359,7 @@ export const {
   clearSelectedGraph,
   setOpenedGraph,
   setOpenedAccess,
+  setOpenedLiveSync,
   clearLibrary,
   clearOpenedGraph,
   clearSaveConflict,

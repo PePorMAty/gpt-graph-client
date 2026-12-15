@@ -6,7 +6,7 @@ import type { RootState } from "../store/store";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { getPilotSession, refreshPilotSession } from "../store/api/pilot-auth";
 import { appendLiveNodes } from "../store/slices/gptSlice";
-import { markGraphSaved, setLiveVersion, setOpenedAccess } from "../store/slices/savedGraphSlice";
+import { markGraphSaved, setLiveVersion, setOpenedAccess, setOpenedLiveSync } from "../store/slices/savedGraphSlice";
 import { graphSignature } from "../utils/graphSignature";
 import { showToast } from "../components/toast/toastStore";
 
@@ -92,6 +92,10 @@ export function useLiveGraph(graphId: string | null, revision: number) {
           if (stopped || getPilotSession().revision !== revision) return;
           if (code === 4403) {
             dispatch(setOpenedAccess({ id, access: { userId: user.id, revision, role: null } }));
+            return;
+          }
+          if (code === 4404) {
+            dispatch(setOpenedLiveSync({ id, enabled: false }));
             return;
           }
           if (!needsSnapshot) setStatus("offline");

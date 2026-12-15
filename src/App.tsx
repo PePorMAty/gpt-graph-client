@@ -16,10 +16,10 @@ import { ToastContainer } from "./components/toast/ToastContainer";
 import { useAppDispatch, useAppSelector } from "./store/hooks";
 import { setBalanceMode } from "./store/slices/materialBalanceSlice";
 import { PilotAccount } from "./components/pilot-account/PilotAccount";
-import { getMyGraphRole, initializePilotSession, supportsPilotAuth, usePilotSession } from "./store/api/pilot-auth";
+import { getMyGraphAccess, initializePilotSession, supportsPilotAuth, usePilotSession } from "./store/api/pilot-auth";
 import { GraphShareDialog } from "./components/library/GraphShareDialog";
 import { loadGraphFromFile } from "./store/slices/gptSlice";
-import { clearLibrary, clearOpenedGraph, setOpenedAccess } from "./store/slices/savedGraphSlice";
+import { clearLibrary, clearOpenedGraph, setOpenedAccess, setOpenedLiveSync } from "./store/slices/savedGraphSlice";
 import { useCanvasSession } from "./hooks/useCanvasSession";
 import { useLiveGraph } from "./hooks/useLiveGraph";
 
@@ -72,9 +72,10 @@ function Workspace() {
     if (!openedGraphId || !graphUserId || graphUserId !== auth.user?.id) return;
     let active = true;
     const check = () => {
-      void getMyGraphRole(openedGraphId).then((role) => {
+      void getMyGraphAccess(openedGraphId).then(({ role, liveSync }) => {
         if (!active) return;
         dispatch(setOpenedAccess({ id: openedGraphId, access: { userId: graphUserId, role, revision: auth.revision } }));
+        if (typeof liveSync === "boolean") dispatch(setOpenedLiveSync({ id: openedGraphId, enabled: liveSync }));
       }).catch(() => {});
     };
     if (graphRevision !== auth.revision) check();
@@ -193,7 +194,7 @@ function Workspace() {
         >
           {/* При переходах в библиотеку сохраняем полотно и положение камеры. */}
           <div className={`${styles.canvasLayer} ${isGraphScreen ? "" : styles.hiddenCanvas}`} inert={!isGraphScreen}>
-            <Flow active={isGraphScreen && graphAllowed} pilotGraph={pilotCopy} pilotReadOnly={graphReadOnly}
+            <Flow active={isGraphScreen && graphAllowed} pilotGraph={pilotCopy || openedLiveSync} pilotReadOnly={graphReadOnly}
               viewerGraph={graphAllowed && openedAccess?.role === "viewer"} addLiveNode={live.addNode} />
           </div>
 
