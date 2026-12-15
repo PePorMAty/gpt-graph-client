@@ -195,7 +195,7 @@ function Workspace() {
           {/* При переходах в библиотеку сохраняем полотно и положение камеры. */}
           <div className={`${styles.canvasLayer} ${isGraphScreen ? "" : styles.hiddenCanvas}`} inert={!isGraphScreen}>
             <Flow active={isGraphScreen && graphAllowed} pilotGraph={pilotCopy || openedLiveSync} pilotReadOnly={graphReadOnly}
-              viewerGraph={graphAllowed && openedAccess?.role === "viewer"} addLiveNode={live.addNode} />
+              viewerGraph={graphAllowed && openedAccess?.role === "viewer"} submitLiveEdit={live.submit} />
           </div>
 
           {panelOpen && panelSection && !graphReadOnly && (

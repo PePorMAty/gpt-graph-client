@@ -1,49 +1,78 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "react-redux";
 import axios from "axios";
-import type { CustomNode } from "../types";
+import type { LiveOperation, LiveRequest, SubmitLiveEdit } from "../store/liveGraphOperations";
 import type { RootState } from "../store/store";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { getPilotSession, refreshPilotSession } from "../store/api/pilot-auth";
-import { appendLiveNodes } from "../store/slices/gptSlice";
+import { appendLiveNodes, applyLiveConnection, onNodesChange, refreshLiveLeaves, removeEdge, removeNodes, updateNodeData } from "../store/slices/gptSlice";
+import { clearStepState } from "../store/slices/sourcesSlice";
 import { markGraphSaved, setLiveVersion, setOpenedAccess, setOpenedLiveSync } from "../store/slices/savedGraphSlice";
 import { graphSignature } from "../utils/graphSignature";
 import { showToast } from "../components/toast/toastStore";
 
 export type LiveGraphStatus = "connecting" | "ready" | "offline" | "snapshot";
 
-export interface LiveNodeInput {
-  id: string;
-  type: "product" | "transformation";
-  position: { x: number; y: number };
-}
-
-type Operation = { version: number; node: CustomNode };
-type StreamMessage = { type: "ready" | "snapshot" } | { type: "operations"; operations: Operation[] };
+type StreamMessage = { type: "ready" | "snapshot" } | { type: "operations"; operations: LiveOperation[] };
 
 export function useLiveGraph(graphId: string | null, revision: number) {
   const store = useStore<RootState>();
   const dispatch = useAppDispatch();
   const loadSeq = useAppSelector((state) => state.graph.loadSeq);
   const [status, setStatus] = useState<LiveGraphStatus>("connecting");
+  const pendingWrite = useRef<Promise<unknown>>(Promise.resolve());
 
-  const apply = useCallback((operations: Operation[]) => {
-    const { graph: { data }, savedGraphs } = store.getState();
+  const apply = useCallback((operations: LiveOperation[]) => {
+    const { graph: { data, loadSeq: currentLoad }, savedGraphs } = store.getState();
     const { openedGraphId, openedGraphVersion, savedSignature } = savedGraphs;
-    if (!openedGraphId || openedGraphId !== graphId || openedGraphVersion == null || getPilotSession().revision !== revision) return false;
+    if (!openedGraphId || openedGraphId !== graphId || openedGraphVersion == null ||
+        currentLoad !== loadSeq || getPilotSession().revision !== revision) return false;
     const next = operations.filter(({ version }) => version > openedGraphVersion);
     if (!next.length) return true;
     if (next.some(({ version }, i) => version !== openedGraphVersion + i + 1)) return false;
 
     const hadLocalEdits = graphSignature(data.nodes, data.edges) !== savedSignature;
-    dispatch(appendLiveNodes(next.map(({ node }) => node)));
+    let updateLeaves = false;
+    for (const operation of next) {
+      if ("node" in operation) {
+        dispatch(appendLiveNodes([operation.node]));
+        updateLeaves = true;
+        continue;
+      }
+      const { change } = operation;
+      switch (change.kind) {
+        case "remove_nodes":
+          dispatch(removeNodes(change.ids));
+          for (const nodeId of change.ids) {
+            dispatch(clearStepState({ nodeId, direction: "up" }));
+            dispatch(clearStepState({ nodeId, direction: "down" }));
+          }
+          updateLeaves = true;
+          break;
+        case "move_nodes":
+          dispatch(onNodesChange(change.moves.map(({ id, position }) => ({ type: "position", id, position }))));
+          break;
+        case "edit_card":
+          dispatch(updateNodeData({ nodeId: change.nodeId, data: change.fields }));
+          break;
+        case "remove_edge":
+          dispatch(removeEdge(change.edgeId));
+          updateLeaves = true;
+          break;
+        case "connect":
+          dispatch(applyLiveConnection(change));
+          updateLeaves = true;
+          break;
+      }
+    }
+    if (updateLeaves) dispatch(refreshLiveLeaves());
     dispatch(setLiveVersion({ id: openedGraphId, version: next[next.length - 1].version }));
     if (!hadLocalEdits) {
       const { nodes, edges } = store.getState().graph.data;
       dispatch(markGraphSaved({ signature: graphSignature(nodes, edges), opened: true }));
     }
     return true;
-  }, [dispatch, graphId, revision, store]);
+  }, [dispatch, graphId, loadSeq, revision, store]);
 
   useEffect(() => {
     if (!graphId) return;
@@ -70,6 +99,7 @@ export function useLiveGraph(graphId: string | null, revision: number) {
         url.protocol = "wss:";
         url.searchParams.set("id", id);
         url.searchParams.set("after", String(openedGraphVersion));
+        url.searchParams.set("protocol", "2");
         const connection = new WebSocket(url);
         socket = connection;
         let needsSnapshot = false;
@@ -98,7 +128,8 @@ export function useLiveGraph(graphId: string | null, revision: number) {
             dispatch(setOpenedLiveSync({ id, enabled: false }));
             return;
           }
-          if (!needsSnapshot) setStatus("offline");
+          if (needsSnapshot) return;
+          setStatus("offline");
           retry();
         };
       } catch {
@@ -116,24 +147,38 @@ export function useLiveGraph(graphId: string | null, revision: number) {
     };
   }, [apply, dispatch, graphId, loadSeq, revision, store]);
 
-  const addNode = useCallback(async (input: LiveNodeInput) => {
-    if (!graphId || getPilotSession().revision !== revision || store.getState().savedGraphs.openedGraphId !== graphId) return;
-    const url = `${import.meta.env.VITE_API_URL}/graph-files/${encodeURIComponent(graphId)}/live-operations`;
-    const send = () => axios.post<Operation>(url, input, { timeout: 10_000 });
-    try {
-      let response;
-      try { response = await send(); } catch (error) {
-        if (!axios.isAxiosError(error) || error.response || getPilotSession().revision !== revision) throw error;
-        // Обрыв после записи безопасно повторяется с тем же UUID.
-        response = await send();
+  const submit: SubmitLiveEdit = useCallback((input: LiveRequest) => {
+    const operation = "kind" in input ? { ...input, id: crypto.randomUUID() } : input;
+    const isCurrent = () => {
+      const { graph, savedGraphs } = store.getState();
+      return graphId && savedGraphs.openedGraphId === graphId && graph.loadSeq === loadSeq && getPilotSession().revision === revision;
+    };
+    const queued = pendingWrite.current.then(async () => {
+      if (!graphId || !isCurrent()) return false;
+      const { openedAccess, openedLiveSync } = store.getState().savedGraphs;
+      if (!openedLiveSync || (openedAccess?.role !== "owner" && openedAccess?.role !== "editor")) return false;
+      const url = `${import.meta.env.VITE_API_URL}/graph-files/${encodeURIComponent(graphId)}/live-operations`;
+      const send = () => axios.post<LiveOperation>(url, operation, { timeout: 10_000 });
+      try {
+        let response;
+        try { response = await send(); } catch (error) {
+          if (!axios.isAxiosError(error) || error.response || !isCurrent()) throw error;
+          // При обрыве повторяем запрос с тем же UUID.
+          response = await send();
+        }
+        apply([response.data]);
+        return isCurrent() === true;
+      } catch (error) {
+        if (isCurrent()) {
+          const detail = axios.isAxiosError(error) ? error.response?.data?.error : undefined;
+          showToast("error", typeof detail === "string" ? detail : "Сервер не подтвердил правку. Проверьте полотно после восстановления связи.");
+        }
+        return false;
       }
-      apply([response.data]);
-    } catch (error) {
-      if (getPilotSession().revision !== revision || store.getState().savedGraphs.openedGraphId !== graphId) return;
-      const detail = axios.isAxiosError(error) ? error.response?.data?.error : undefined;
-      showToast("error", typeof detail === "string" ? detail : "Сервер не подтвердил добавление узла. Проверьте полотно после восстановления связи.");
-    }
-  }, [apply, graphId, revision, store]);
+    });
+    pendingWrite.current = queued;
+    return queued;
+  }, [apply, graphId, loadSeq, revision, store]);
 
-  return { status: graphId ? status : undefined, addNode: graphId ? addNode : undefined };
+  return { status: graphId ? status : undefined, submit: graphId ? submit : undefined };
 }

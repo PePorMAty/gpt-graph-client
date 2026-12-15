@@ -914,6 +914,15 @@ const gptSlice = createSlice({
       const existing = new Set(state.data.nodes.map((node) => node.id));
       const additions = payload.filter((node) => !existing.has(node.id));
       state.data.nodes.push(...additions);
+    },
+    applyLiveConnection(state, { payload }: PayloadAction<{ addedNodes: CustomNode[]; addedEdges: Edge[]; removedEdges: string[] }>) {
+      state.data.nodes.push(...payload.addedNodes);
+      state.data.edges = applyEdgeChanges([
+        ...payload.removedEdges.map((id) => ({ type: "remove" as const, id })),
+        ...payload.addedEdges.map((item) => ({ type: "add" as const, item })),
+      ], state.data.edges);
+    },
+    refreshLiveLeaves(state) {
       state.leafNodes = getLeafNodes(state.data.nodes, state.data.edges);
     },
     loadGraphFromFile: (
@@ -2245,6 +2254,8 @@ const gptSlice = createSlice({
 
 export const {
   appendLiveNodes,
+  applyLiveConnection,
+  refreshLiveLeaves,
   restoreMaterialBalances,
   connectWithFlow,
   updateNodeData,

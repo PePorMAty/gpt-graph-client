@@ -13,6 +13,7 @@ import {
   type NodeChange,
   type EdgeChange,
   type NodeTypes,
+  type XYPosition,
   useReactFlow,
   useStoreApi,
   useUpdateNodeInternals,
@@ -52,7 +53,7 @@ import { ProductNode, TransformationNode } from "./components/nodes";
 
 import { SaveGraphModal } from "./components/save-graph-modal";
 import { useSaveGraph } from "./hooks/useSaveGraph";
-import type { LiveNodeInput } from "./hooks/useLiveGraph";
+import type { CardFields, SubmitLiveEdit } from "./store/liveGraphOperations";
 import { layoutTree } from "./utils/layoutTree";
 import { centerTreeOnRoot } from "./utils/centerTreeOnRoot";
 import { findChainNodeIds } from "./utils/findChainNodeIds";
@@ -220,7 +221,7 @@ interface FlowProps {
   pilotReadOnly?: boolean;
   viewerGraph?: boolean;
   active?: boolean;
-  addLiveNode?: (input: LiveNodeInput) => Promise<void>;
+  submitLiveEdit?: SubmitLiveEdit;
 }
 
 /** Состав графа для «верни раскладку»: какие узлы и связи, без мест. */
@@ -230,7 +231,8 @@ function layoutShape(nodes: { id: string }[], edges: Edge[]): string {
   return `${ids}#${links}`;
 }
 
-export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = false, viewerGraph = false, active = true, addLiveNode }: FlowProps = {}) => {
+export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = false, viewerGraph = false, active = true, submitLiveEdit }: FlowProps = {}) => {
+  const [livePositions, setLivePositions] = useState<ReadonlyMap<string, XYPosition>>(() => new Map());
   const dispatch = useAppDispatch();
   const {
     data,
@@ -1267,7 +1269,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   // же, что в baseFlowNodes.
   // Выбранные для «Определения кодов» — так же: новые объекты только у них.
   const codesPickSet = useMemo(() => (codesPick?.length ? new Set(codesPick) : null), [codesPick]);
-  const flowNodes = useMemo(
+  const decoratedFlowNodes = useMemo(
     () =>
       chainSet || codesPickSet
         ? baseFlowNodes.map((n) => {
@@ -1280,6 +1282,13 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         : baseFlowNodes,
     [baseFlowNodes, chainSet, codesPickSet],
   );
+  const flowNodes = useMemo(() => {
+    if (!submitLiveEdit || focusOn || !livePositions.size) return decoratedFlowNodes;
+    return decoratedFlowNodes.map((node) => {
+      const position = livePositions.get(node.id);
+      return position ? { ...node, position } : node;
+    });
+  }, [decoratedFlowNodes, focusOn, livePositions, submitLiveEdit]);
 
   // Выбранные продукты для окна: название, описание, коды, что сейчас в
   // карточке (подсказка серверу, в какой подгруппе искать), и по графу — во
@@ -1550,6 +1559,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   const selectedNode = data.nodes?.find(
     (node: Node) => node.id === selectedNodeId,
   );
+  const displayedCard = useRef<{ id: string; label: string; description: string } | null>(null);
   // Узел, у которого автопилот чата строит шаг без окна (stepAutopilot.ts).
   const autoNode = autoRun?.headless
     ? data.nodes?.find((node: Node) => node.id === autoRun.nodeId)
@@ -1557,10 +1567,33 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
 
   // При открытии панели устанавливаем текущее значение
   useEffect(() => {
-    if (selectedNodeId && selectedNode && isPanelOpen) {
+    if (!isPanelOpen || !selectedNodeId) {
+      displayedCard.current = null;
+      return;
+    }
+    if (!selectedNode && submitLiveEdit) {
+      displayedCard.current = null;
+      setIsPanelOpen(false);
+      resetSelectionAfterClose();
+      return;
+    }
+    if (selectedNode) {
       const nodeData = selectedNode.data;
       const label = nodeData?.label || "";
       const description = nodeData?.description || "";
+      const previous = displayedCard.current;
+      displayedCard.current = { id: selectedNodeId, label, description };
+      if (submitLiveEdit && previous?.id === selectedNodeId) {
+        if (previous.label !== label) {
+          setTempNodeLabel((current) => current === previous.label ? label : current);
+          setInitialLabel(label);
+        }
+        if (previous.description !== description) {
+          setTempNodeDescription((current) => current === previous.description ? description : current);
+          setInitialDescription(description);
+        }
+        return;
+      }
       setTempNodeLabel(label);
       setTempNodeDescription(description);
       setInitialLabel(label);
@@ -1596,7 +1629,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         );
       }
     }
-  }, [selectedNodeId, isPanelOpen, selectedNode]);
+  }, [selectedNodeId, isPanelOpen, selectedNode, submitLiveEdit, resetSelectionAfterClose, dispatch]);
 
   // saveChanges объявлен ниже (ему нужны temp-поля), а клик по узлу — здесь:
   // держим ссылку на актуальную версию, чтобы не тасовать порядок хуков.
@@ -1754,10 +1787,11 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   );
 
   const handleEdgeMenuDelete = useCallback(() => {
-    if (!edgeMenu) return;
-    dispatch(removeEdge(edgeMenu.edgeId));
+    if (!edgeMenu || readOnly) return;
+    if (submitLiveEdit) void submitLiveEdit({ kind: "remove_edge", edgeId: edgeMenu.edgeId });
+    else dispatch(removeEdge(edgeMenu.edgeId));
     setEdgeMenu(null);
-  }, [edgeMenu, dispatch]);
+  }, [edgeMenu, readOnly, submitLiveEdit, dispatch]);
 
   // Карточка узла и панель раздела (источники, закладки, история) занимают
   // одно место слева, и панель над холстом сдвигается на их ширину. Каркас
@@ -1775,6 +1809,9 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   // сохранения: правки сохраняются при уходе из поля, а узел с тем же id в
   // новом графе получил бы чужие название и описание.
   const loadSeq = useAppSelector((s) => s.graph.loadSeq);
+  useEffect(() => {
+    setLivePositions(new Map());
+  }, [loadSeq, readOnly, submitLiveEdit]);
   const loadSeqRef = useRef(loadSeq);
   useEffect(() => {
     if (loadSeqRef.current === loadSeq) return;
@@ -1821,11 +1858,11 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       // держим его на экране до выхода из режима, чтобы было что связывать.
       if (focusStateRef.current) focusExtraIdsRef.current.add(id);
       const node = { type, id, position: toGraphPosition({ x: paneMenu.x, y: paneMenu.y }) };
-      if (addLiveNode) void addLiveNode(node);
+      if (submitLiveEdit) void submitLiveEdit(node);
       else dispatch(addNode(node));
       setPaneMenu(null);
     },
-    [paneMenu, readOnly, addLiveNode, dispatch, toGraphPosition],
+    [paneMenu, readOnly, submitLiveEdit, dispatch, toGraphPosition],
   );
 
   /** Поставить или снять закладку на узле. */
@@ -2107,7 +2144,12 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
 
   // Подтверждение удаления (одна нода или группа выделенных)
   const handleConfirmDelete = useCallback(() => {
-    if (!pendingDeleteIds || pendingDeleteIds.length === 0) return;
+    if (!pendingDeleteIds || pendingDeleteIds.length === 0 || readOnly) return;
+    if (submitLiveEdit) {
+      void submitLiveEdit({ kind: "remove_nodes", ids: pendingDeleteIds });
+      setPendingDeleteIds(null);
+      return;
+    }
 
     for (const id of pendingDeleteIds) {
       for (const dir of ["down", "up"] as const) {
@@ -2125,7 +2167,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       setIsPanelOpen(false);
       resetSelectionAfterClose();
     }
-  }, [pendingDeleteIds, selectedNodeId, dispatch, resetSelectionAfterClose]);
+  }, [pendingDeleteIds, selectedNodeId, readOnly, submitLiveEdit, dispatch, resetSelectionAfterClose]);
 
   // Удаление выделенных нод клавишей Delete/Backspace (с подтверждением).
   // Игнорируем нажатия в полях ввода, чтобы не удалять ноды при правке текста.
@@ -2176,35 +2218,57 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     })();
   }, []);
 
+  const pendingCardFields = useRef(new Map<string, Partial<Record<keyof CardFields, { value: string; write: symbol }>>>());
+  const commitCardFields = useCallback((nodeId: string, fields: CardFields) => {
+    if (readOnly) return;
+    const checkName = () => {
+      if (fields.label !== undefined && nodesRef.current.find((node) => node.id === nodeId)?.type === "product") {
+        checkDuplicateProduct(nodeId, fields.label);
+      }
+    };
+    if (!submitLiveEdit) {
+      dispatch(updateNodeData({ nodeId, data: fields }));
+      checkName();
+      return;
+    }
+
+    const pending = pendingCardFields.current.get(nodeId) ?? {};
+    const entries = (Object.entries(fields) as [keyof CardFields, string][]).filter(([field, value]) => pending[field]?.value !== value);
+    if (!entries.length) return;
+    const sending = Object.fromEntries(entries) as CardFields;
+    const write = Symbol();
+    for (const [field, value] of entries) pending[field] = { value, write };
+    pendingCardFields.current.set(nodeId, pending);
+    void submitLiveEdit({ kind: "edit_card", nodeId, fields: sending }).then((accepted) => {
+      const current = pendingCardFields.current.get(nodeId);
+      for (const [field] of entries) {
+        if (current?.[field]?.write === write) delete current[field];
+      }
+      if (current && !Object.keys(current).length) pendingCardFields.current.delete(nodeId);
+      if (!accepted) return;
+      if (sending.label !== undefined) checkName();
+      showSavedNotification();
+    });
+  }, [checkDuplicateProduct, dispatch, readOnly, showSavedNotification, submitLiveEdit]);
+
   const saveChanges = useCallback(() => {
-    if (!selectedNodeId) return false;
+    if (!selectedNodeId || readOnly) return false;
 
     const updatedData: { label?: string; description?: string } = {};
+    const pending = submitLiveEdit ? pendingCardFields.current.get(selectedNodeId) : undefined;
 
-    if (tempNodeLabel !== initialLabel) {
+    if (tempNodeLabel !== (pending?.label?.value ?? initialLabel)) {
       updatedData.label = tempNodeLabel;
     }
 
-    if (tempNodeDescription !== initialDescription) {
+    if (tempNodeDescription !== (pending?.description?.value ?? initialDescription)) {
       updatedData.description = tempNodeDescription;
     }
 
     if (Object.keys(updatedData).length === 0) return false;
 
-    dispatch(
-      updateNodeData({
-        nodeId: selectedNodeId,
-        data: updatedData,
-      }),
-    );
-
-    // Продукт получил новое название — нет ли на полотне того же продукта.
-    if (updatedData.label !== undefined && !readOnly) {
-      const node = nodesRef.current.find((n) => n.id === selectedNodeId);
-      if (node?.type === "product") {
-        checkDuplicateProduct(selectedNodeId, updatedData.label);
-      }
-    }
+    commitCardFields(selectedNodeId, updatedData);
+    if (submitLiveEdit) return false;
 
     // Обновляем "исходные" значения, чтобы повторный blur/закрытие
     // не сохраняли одно и то же ещё раз.
@@ -2218,9 +2282,9 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     tempNodeDescription,
     initialLabel,
     initialDescription,
-    dispatch,
+    commitCardFields,
     readOnly,
-    checkDuplicateProduct,
+    submitLiveEdit,
   ]);
 
   useEffect(() => {
@@ -2460,33 +2524,26 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     (text: string) => {
       setTempNodeDescription(text);
       if (!selectedNodeId) return;
-      if (text !== initialDescription) {
-        dispatch(
-          updateNodeData({
-            nodeId: selectedNodeId,
-            data: { description: text },
-          }),
-        );
-        setInitialDescription(text);
-        showSavedNotification();
+      const pending = submitLiveEdit ? pendingCardFields.current.get(selectedNodeId)?.description?.value : undefined;
+      if (text !== (pending ?? initialDescription)) {
+        commitCardFields(selectedNodeId, { description: text });
+        if (!submitLiveEdit) {
+          setInitialDescription(text);
+          showSavedNotification();
+        }
       }
     },
-    [selectedNodeId, initialDescription, dispatch, showSavedNotification],
+    [selectedNodeId, initialDescription, commitCardFields, showSavedNotification, submitLiveEdit],
   );
 
   // Коммит обобщённого описания преобразования → node.data.aggregatedDescription.
   const handleCommitAggregatedDescription = useCallback(
     (text: string) => {
       if (!selectedNodeId) return;
-      dispatch(
-        updateNodeData({
-          nodeId: selectedNodeId,
-          data: { aggregatedDescription: text },
-        }),
-      );
-      showSavedNotification();
+      commitCardFields(selectedNodeId, { aggregatedDescription: text });
+      if (!submitLiveEdit) showSavedNotification();
     },
-    [selectedNodeId, dispatch, showSavedNotification],
+    [selectedNodeId, commitCardFields, showSavedNotification, submitLiveEdit],
   );
 
   // Обработчики изменений узлов и ребер
@@ -2498,9 +2555,36 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       // data.nodes посреди анимации перехода и перезапускали её. React Flow
       // держит замеры во внутреннем сторе, для рендера их достаточно.
       if (focusOn) return;
-      dispatch(onNodesChange(changes));
+      if (!submitLiveEdit && !pilotReadOnly) {
+        dispatch(onNodesChange(changes));
+        return;
+      }
+      const local = changes.filter((change) => change.type !== "position");
+      if (local.length) dispatch(onNodesChange(local));
+      if (readOnly || !submitLiveEdit) return;
+      const previews = new Map<string, XYPosition>();
+      const finished: { id: string; position: XYPosition }[] = [];
+      for (const change of changes) {
+        if (change.type !== "position" || !change.position) continue;
+        const { id, position } = change;
+        previews.set(id, position);
+        if (!change.dragging) finished.push({ id, position });
+      }
+      if (!previews.size) return;
+      setLivePositions((current) => new Map([...current, ...previews]));
+      if (finished.length) {
+        void submitLiveEdit({ kind: "move_nodes", moves: finished }).then(() => {
+          setLivePositions((current) => {
+            const next = new Map(current);
+            for (const { id, position } of finished) {
+              if (next.get(id) === position) next.delete(id);
+            }
+            return next;
+          });
+        });
+      }
     },
-    [dispatch, focusOn],
+    [dispatch, focusOn, pilotReadOnly, readOnly, submitLiveEdit],
   );
 
   const handleEdgesChange = useCallback(
@@ -2516,6 +2600,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
 
   const handleConnect: OnConnect = useCallback(
     (params) => {
+      if (readOnly) return;
       // В режиме «только продукты» прямая связь продукт→продукт оставила бы
       // продукт вне технологий: в полном графе между ними нет узла, к
       // которому он относится. Поэтому там связь заводит заглушку —
@@ -2532,16 +2617,19 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         ) {
           return;
         }
-        dispatch(connectProductsViaStub(params));
-        showToast(
-          "info",
-          "Создано преобразование-заглушка — опишите его в режиме технологий",
-        );
+        const notify = () => showToast("info", "Создано преобразование-заглушка — опишите его в режиме технологий");
+        if (submitLiveEdit) {
+          void submitLiveEdit({ ...params, kind: "connect", viaTransformation: true }).then((accepted) => { if (accepted) notify(); });
+        } else {
+          dispatch(connectProductsViaStub(params));
+          notify();
+        }
         return;
       }
-      dispatch(onConnect(params));
+      if (submitLiveEdit) void submitLiveEdit({ ...params, kind: "connect" });
+      else dispatch(onConnect(params));
     },
-    [dispatch, productsOnly, data.edges],
+    [dispatch, productsOnly, data.edges, readOnly, submitLiveEdit],
   );
 
   // Связь отпустили не на точке узла. На теле другого узла — связать с ним
@@ -2580,21 +2668,18 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       const menu = connectMenu;
       if (!menu) return;
       setConnectMenu(null);
-      handleConnect(
-        menu.direction === "down"
-          ? { source: menu.fromId, target: otherId, sourceHandle: "bottom", targetHandle: "top" }
-          : { source: otherId, target: menu.fromId, sourceHandle: "bottom", targetHandle: "top" },
-      );
-      if (created) return;
-      const label = (id: string) =>
-        String(data.nodes.find((n) => n.id === id)?.data?.label ?? "").trim() || "узел";
       const [a, b] =
         menu.direction === "down" ? [menu.fromId, otherId] : [otherId, menu.fromId];
+      const connection = { source: a, target: b, sourceHandle: "bottom", targetHandle: "top" };
+      handleConnect(connection);
+      if (created || submitLiveEdit) return;
+      const label = (id: string) =>
+        String(data.nodes.find((n) => n.id === id)?.data?.label ?? "").trim() || "узел";
       showToast("success", `Связь «${label(a)}» → «${label(b)}» добавлена`, undefined, {
         target: { nodeId: otherId, label: label(otherId) },
       });
     },
-    [connectMenu, handleConnect, data.nodes],
+    [connectMenu, handleConnect, data.nodes, submitLiveEdit],
   );
 
   const createFromMenu = useCallback(
@@ -2602,13 +2687,19 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       if (!connectMenu) return;
       const id = crypto.randomUUID();
       const at = toGraphPosition({ x: connectMenu.x, y: connectMenu.y }, connectMenu.fromId);
+      const newNode = { type, id, ...(label ? { label } : {}), position: { x: at.x - 100, y: at.y - 25 } };
+      if (submitLiveEdit) {
+        const [source, target] = connectMenu.direction === "down" ? [connectMenu.fromId, id] : [id, connectMenu.fromId];
+        setConnectMenu(null);
+        void submitLiveEdit({ kind: "connect", source, target, sourceHandle: "bottom", targetHandle: "top",
+          viaTransformation: productsOnly, newNode });
+        return;
+      }
       // Узел встаёт серединой в точку, где отпустили связь.
-      dispatch(
-        addNode({ type, id, ...(label ? { label } : {}), position: { x: at.x - 100, y: at.y - 25 } }),
-      );
+      dispatch(addNode(newNode));
       connectFromMenu(id, true);
     },
-    [connectMenu, dispatch, toGraphPosition, connectFromMenu],
+    [connectMenu, dispatch, toGraphPosition, connectFromMenu, productsOnly, submitLiveEdit],
   );
 
   const onReconnectStart = useCallback(() => {
@@ -2618,19 +2709,21 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   const handleReconnect: OnReconnect = useCallback(
     (oldEdge, newConnection) => {
       edgeReconnectSuccessful.current = true;
-      dispatch(onReconnect({ oldEdge, newConnection }));
+      if (submitLiveEdit) void submitLiveEdit({ ...newConnection, kind: "connect", replaceEdgeId: oldEdge.id });
+      else dispatch(onReconnect({ oldEdge, newConnection }));
     },
-    [dispatch],
+    [dispatch, submitLiveEdit],
   );
 
   const onReconnectEnd = useCallback(
     (_: unknown, edge: Edge) => {
       if (!edgeReconnectSuccessful.current) {
-        dispatch(removeEdge(edge.id));
+        if (submitLiveEdit) void submitLiveEdit({ kind: "remove_edge", edgeId: edge.id });
+        else dispatch(removeEdge(edge.id));
       }
       edgeReconnectSuccessful.current = true;
     },
-    [dispatch],
+    [dispatch, submitLiveEdit],
   );
 
   // ─── Per-direction handlers (factories) ───
@@ -3847,7 +3940,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         nodesConnectable={canEditNodes}
         // В фокус-режиме позиции задаёт раскладка окрестности — двигать нечего;
         // в режиме «рука» узлы тоже неподвижны, тянется только холст.
-        nodesDraggable={!focusOn && canvasMode !== "pan"}
+        nodesDraggable={!pilotReadOnly && !focusOn && canvasMode !== "pan"}
         connectionLineType={ConnectionLineType.Straight}
         snapToGrid
         // Режим указателя из правого рельса: «рамка» отдаёт протяжку левой
