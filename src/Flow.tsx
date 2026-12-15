@@ -53,7 +53,8 @@ import { ProductNode, TransformationNode } from "./components/nodes";
 
 import { SaveGraphModal } from "./components/save-graph-modal";
 import { useSaveGraph } from "./hooks/useSaveGraph";
-import type { CardFields, SubmitLiveEdit } from "./store/liveGraphOperations";
+import { useGraphBuild } from "./hooks/useGraphBuild";
+import type { CardFields, ReportBuildActivity, SubmitLiveEdit } from "./store/liveGraphOperations";
 import { layoutTree } from "./utils/layoutTree";
 import { centerTreeOnRoot } from "./utils/centerTreeOnRoot";
 import { findChainNodeIds } from "./utils/findChainNodeIds";
@@ -222,6 +223,7 @@ interface FlowProps {
   viewerGraph?: boolean;
   active?: boolean;
   submitLiveEdit?: SubmitLiveEdit;
+  reportBuildActivity?: ReportBuildActivity;
 }
 
 /** Состав графа для «верни раскладку»: какие узлы и связи, без мест. */
@@ -231,9 +233,11 @@ function layoutShape(nodes: { id: string }[], edges: Edge[]): string {
   return `${ids}#${links}`;
 }
 
-export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = false, viewerGraph = false, active = true, submitLiveEdit }: FlowProps = {}) => {
+export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = false, viewerGraph = false, active = true, submitLiveEdit, reportBuildActivity }: FlowProps = {}) => {
   const [livePositions, setLivePositions] = useState<ReadonlyMap<string, XYPosition>>(() => new Map());
   const dispatch = useAppDispatch();
+  const { begin: beginGraphBuild, announce: reportGraphBuild, clear: clearGraphBuild, publish: publishGraphBuild } =
+    useGraphBuild(submitLiveEdit, reportBuildActivity);
   const {
     data,
     isLoading,
@@ -1088,6 +1092,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     error: string | null;
     customSystemPrompt: string;
     isPromptDirty: boolean;
+    review?: Parameters<typeof insertTransformationsForNeighbors>[0]["groups"];
   } | null>(null);
 
   const defaultTransformationsBetweenPrompt = useMemo(
@@ -1825,6 +1830,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     setInitialDescription("");
     setContextMenu(null);
     setEdgeMenu(null);
+    setInsertTrState(null);
   }, [loadSeq]);
 
   // Клик по пустому пространству — закрыть контекстные меню
@@ -1911,7 +1917,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   // Из карточки продукта → открыть модалку «Получение преобразования между
   // продуктами» для выбранной ноды.
   const handleOpenFetchTransformations = useCallback(() => {
-    if (!selectedNodeId) return;
+    if (!selectedNodeId || readOnly) return;
     const node = data.nodes.find((n) => n.id === selectedNodeId);
     if (!node) return;
     const neighbors = getDirectProductNeighbors(
@@ -1940,7 +1946,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         isPromptDirty: false,
       };
     });
-  }, [selectedNodeId, data.nodes, data.edges, defaultTransformationsBetweenPrompt]);
+  }, [selectedNodeId, data.nodes, data.edges, defaultTransformationsBetweenPrompt, readOnly]);
 
   /**
    * Что показать в модалке: кто исходный, кто целевой и куда вообще можно
@@ -1976,7 +1982,8 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   }, [insertTrState]);
 
   const handleFetchTransformations = useCallback(async () => {
-    if (!insertTrState) return;
+    if (!insertTrState || readOnly || insertTrState.loading) return;
+    const canvas = loadSeqRef.current;
     const anchorId = insertTrState.nodeId;
     const anchor = data.nodes.find((n) => n.id === anchorId);
     if (!anchor) return;
@@ -1985,7 +1992,20 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     // соседи-потомки продукты; вверх — наоборот. Ребро при этом одно и то же,
     // меняется только то, что мы спрашиваем.
     const wantRole = insertTrState.direction === "down" ? "outgoing" : "incoming";
-    const picked = insertTrState.neighbors.filter((n) => n.role === wantRole);
+    const neighbors = getDirectProductNeighbors(anchorId, data.nodes, data.edges);
+    const picked = neighbors.filter((n) => n.role === wantRole);
+    if (submitLiveEdit) {
+      const previous = insertTrState.neighbors.filter((n) => n.role === wantRole);
+      const signature = (items: DirectProductNeighbor[]) => JSON.stringify(items.map(({ neighborNodeId, neighborLabel, edgeIds }) =>
+        [neighborNodeId, neighborLabel, [...edgeIds].sort()]).sort());
+      const productLabel = String(anchor.data?.label ?? "");
+      if (productLabel !== insertTrState.productLabel || signature(picked) !== signature(previous)) {
+        setInsertTrState((s) => s?.nodeId === anchorId ? {
+          ...s, productLabel, neighbors, review: undefined, error: "Связи или названия изменились. Проверьте список и повторите запрос.",
+        } : s);
+        return;
+      }
+    }
     if (!picked.length) return;
 
     const anchorLabel = String(anchor.data?.label ?? "");
@@ -2047,7 +2067,9 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       ...picked.map((n) => n.neighborNodeId),
     ]);
 
-    setInsertTrState((s) => (s ? { ...s, loading: true, error: null } : s));
+    const runKey = `transformation::${anchorId}`;
+    const run = beginGraphBuild(runKey, anchorId, "transformation", "building");
+    setInsertTrState((s) => (s ? { ...s, loading: true, error: null, review: undefined } : s));
     try {
       const result = await dispatch(
         fetchTransformationsForNeighbors({
@@ -2059,6 +2081,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
             : {}),
         }),
       ).unwrap();
+      if (loadSeqRef.current !== canvas) return;
 
       // Спрошенные пары «откуда → куда». Модель вправе перепутать стороны и
       // вернуть уксусную кислоту входом, а метанол выходом: тогда технология
@@ -2105,6 +2128,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         .filter((g) => g.inputNodeIds.length > 0 && g.outputNodeIds.length > 0);
 
       if (!groups.length) {
+        if (run) reportGraphBuild(run, "error");
         setInsertTrState((s) =>
           s
             ? {
@@ -2117,9 +2141,16 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         return;
       }
 
-      dispatch(insertTransformationsForNeighbors({ groups }));
-      setInsertTrState(null);
+      if (submitLiveEdit) {
+        if (run) reportGraphBuild(run, "review");
+        setInsertTrState((s) => s?.nodeId === anchorId ? { ...s, loading: false, review: groups } : s);
+      } else {
+        dispatch(insertTransformationsForNeighbors({ groups }));
+        setInsertTrState((s) => s?.nodeId === anchorId ? null : s);
+      }
     } catch (err) {
+      if (loadSeqRef.current !== canvas) return;
+      if (run) reportGraphBuild(run, "error");
       const msg =
         typeof err === "string"
           ? err
@@ -2129,7 +2160,18 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         s ? { ...s, loading: false, error: msg } : s,
       );
     }
-  }, [dispatch, insertTrState, data.nodes]);
+  }, [beginGraphBuild, data.edges, data.nodes, dispatch, insertTrState, readOnly, reportGraphBuild, submitLiveEdit]);
+
+  const handleApplyTransformations = useCallback(async () => {
+    if (!insertTrState?.review || insertTrState.loading || readOnly || !submitLiveEdit) return;
+    const { nodeId, review } = insertTrState;
+    setInsertTrState((s) => s?.nodeId === nodeId ? { ...s, loading: true, error: null } : s);
+    const accepted = await publishGraphBuild(`transformation::${nodeId}`, insertTransformationsForNeighbors({ groups: review }));
+    setInsertTrState((s) => {
+      if (s?.nodeId !== nodeId) return s;
+      return accepted ? null : { ...s, loading: false, error: "Проверьте текущий граф и повторите запрос." };
+    });
+  }, [insertTrState, publishGraphBuild, readOnly, submitLiveEdit]);
 
   // Outgoing-соседи выбранной ноды — для кнопки «Получить преобразования…»
   // в карточке продукта.
@@ -2856,11 +2898,11 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
 
   const handleAcceptStep = useCallback(
     (direction: BuildDirection, nodeId: string | null, signal?: AbortSignal) =>
-      (
+      async (
         selectedContinueProductNodeId?: string,
         filteredStep?: import("./store/types").StepChainApiStep,
       ) => {
-        if (!nodeId || signal?.aborted) return;
+        if (!nodeId || signal?.aborted || readOnly) return false;
         const sKey = stepSessionKey(nodeId, direction);
         // Якорь шага мог исчезнуть с полотна (удалён, или граф сменился —
         // после объединения у узлов новые id). Шаг тогда класть некуда;
@@ -2877,7 +2919,8 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         const anchorAggregatedText =
           sourcesByNodeId[sourcesKey(nodeId, direction)]
             ?.stepAggregatedText ?? null;
-        dispatch(
+        const accepted = await publishGraphBuild(
+          sKey,
           acceptPendingStep({
             sessionKey: sKey,
             selectedContinueProductNodeId,
@@ -2885,12 +2928,14 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
             anchorAggregatedText,
           }),
         );
+        if (!accepted) return false;
         dispatch(resetStepBuild({ nodeId: nodeId, direction }));
         // stepAggregatedText НЕ чистим: после построения основного пути
         // альтернативы должны остаться видимыми, и useEffect пересоздаст
         // alt-ноды по сохранённому тексту с переиспользованием их позиций.
+        return true;
       },
-    [dispatch, sourcesByNodeId, stepChainSessions, data.nodes],
+    [dispatch, publishGraphBuild, readOnly, sourcesByNodeId, stepChainSessions, data.nodes],
   );
 
   // Активные запросы поиска источников — по ключу продукт+направление.
@@ -2908,8 +2953,9 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       if (!running) return;
       running.abort("cancelled-by-user");
       delete stepSourcesRequestsRef.current[runKey];
+      clearGraphBuild(stepSessionKey(nodeId, direction));
     },
-    [],
+    [clearGraphBuild],
   );
 
   const handleFetchStepSourcesV2 = useCallback(
@@ -2937,6 +2983,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       const existingSources =
         sourcesPool[poolKey(productName, direction)]?.sources ?? [];
 
+      const run = beginGraphBuild(sKey, nodeId, "step", "sources");
       const running = dispatch(
         fetchStepSourcesV2({
           nodeId: nodeId,
@@ -2957,16 +3004,19 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       // Ключ по продукту+направлению: параллельные поиски не мешают друг другу.
       const runKey = sourcesKey(nodeId, direction);
       stepSourcesRequestsRef.current[runKey] = running;
-      void running.finally(() => {
+      void running.then((result) => {
         if (stepSourcesRequestsRef.current[runKey] === running) {
           delete stepSourcesRequestsRef.current[runKey];
         }
+        if (run) reportGraphBuild(run, fetchStepSourcesV2.fulfilled.match(result) ? "review" : result.meta.aborted ? "clear" : "error");
       });
     },
     [
       dispatch,
       ensureStepSession,
       sourcesPool,
+      beginGraphBuild,
+      reportGraphBuild,
     ],
   );
 
@@ -3011,7 +3061,8 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         direction,
       );
 
-      dispatch(
+      const run = beginGraphBuild(sKey, nodeId, "step", "aggregate");
+      void dispatch(
         aggregateStepSources({
           nodeId: nodeId,
           productName,
@@ -3023,13 +3074,17 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
           ...(provider ? { provider } : {}),
           ...(model ? { model } : {}),
         }, { signal }),
-      );
+      ).then((result) => {
+        if (run) reportGraphBuild(run, aggregateStepSources.fulfilled.match(result) ? "review" : result.meta.aborted ? "clear" : "error");
+      });
     },
     [
       dispatch,
       sourcesPool,
       data.nodes,
       data.edges,
+      beginGraphBuild,
+      reportGraphBuild,
     ],
   );
 
@@ -3144,7 +3199,8 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       const poolSources =
         sourcesPool[poolKey(productName, direction)]?.sources ?? [];
 
-      dispatch(
+      const run = beginGraphBuild(sKey, nodeId, "step", "building");
+      void dispatch(
         buildStep({
           sessionKey: sKey,
           nodeId: nodeId,
@@ -3156,13 +3212,17 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
           ...(provider ? { provider } : {}),
           ...(model ? { model } : {}),
         }, { signal }),
-      );
+      ).then((result) => {
+        if (run) reportGraphBuild(run, buildStep.fulfilled.match(result) ? "review" : result.meta.aborted ? "clear" : "error");
+      });
     },
     [
       dispatch,
       sourcesByNodeId,
       sourcesPool,
       ensureStepSession,
+      beginGraphBuild,
+      reportGraphBuild,
     ],
   );
 
@@ -3175,6 +3235,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   const handleClearStepState = useCallback(
     (direction: BuildDirection, nodeId: string | null, node: Node | undefined) => () => {
       if (!nodeId) return;
+      clearGraphBuild(stepSessionKey(nodeId, direction));
       dispatch(clearStepState({ nodeId: nodeId, direction }));
       dispatch(removeStepAlternativeNodes({ nodeId: nodeId, direction }));
       altTextSeen.current.delete(sourcesKey(nodeId, direction));
@@ -3185,7 +3246,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       const productName = String(node?.data?.label ?? "").trim();
       if (productName) dispatch(clearSourcesPool({ productName, direction }));
     },
-    [dispatch],
+    [clearGraphBuild, dispatch],
   );
 
   // ─── Create / remove step alternative nodes when aggregate text changes ───
@@ -3400,7 +3461,10 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
           stepSession?.insufficientProducts ?? [],
 
         onAcceptStep: handleAcceptStep(direction, nodeId, signal),
-        onRejectStep: () => dispatch(rejectPendingStep(sKeyStep)),
+        onRejectStep: () => {
+          clearGraphBuild(sKeyStep);
+          dispatch(rejectPendingStep(sKeyStep));
+        },
         onForceStepPreview: () => {
           if (!signal?.aborted) dispatch(forceStepPreview(sKeyStep));
         },
@@ -3561,7 +3625,8 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
             );
             const poolSrcs =
               sourcesPool[poolKey(rootProductName, direction)]?.sources ?? [];
-            dispatch(
+            const run = beginGraphBuild(altStepSKey, rootNodeId, "step", "building");
+            void dispatch(
               buildStep({
                 sessionKey: altStepSKey,
                 nodeId: rootNodeId,
@@ -3577,14 +3642,16 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
                 ...(provider ? { provider } : {}),
                 ...(model ? { model } : {}),
               }, { signal }),
-            );
+            ).then((result) => {
+              if (run) reportGraphBuild(run, buildStep.fulfilled.match(result) ? "review" : result.meta.aborted ? "clear" : "error");
+            });
           };
 
-          baseResult.onAcceptStep = (
+          baseResult.onAcceptStep = async (
             selectedContinueProductNodeId?: string,
             filteredStep?: import("./store/types").StepChainApiStep,
           ) => {
-            if (signal?.aborted) return;
+            if (signal?.aborted || readOnly) return false;
             const sKey = stepSessionKey(rootNodeId, direction);
             // Шаг принимается в сессию продукта — там история и отмена; у
             // продукта её может ещё не быть, если строили только альтернативы.
@@ -3613,7 +3680,8 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
               String(node?.data?.label ?? ""),
               altBuiltText.current.get(altNodeId) ?? altDesc,
             );
-            dispatch(
+            const accepted = await publishGraphBuild(
+              altStepSKey,
               acceptPendingStep({
                 sessionKey: sKey,
                 pendingFrom: altStepSKey,
@@ -3624,10 +3692,13 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
                 ...(routeText ? { anchorAggregatedText: routeText } : {}),
               }),
             );
+            if (!accepted) return false;
             dispatch(resetStepBuild({ nodeId: altNodeId, direction }));
+            return true;
           };
 
           baseResult.onRejectStep = () => {
+            clearGraphBuild(altStepSKey);
             dispatch(rejectPendingStep(altStepSKey));
             dispatch(resetStepBuild({ nodeId: altNodeId, direction }));
           };
@@ -3657,6 +3728,11 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       handleAggregateStepSources,
       handleBuildStep,
       handleClearStepState,
+      beginGraphBuild,
+      reportGraphBuild,
+      publishGraphBuild,
+      clearGraphBuild,
+      readOnly,
       data.nodes,
       data.edges,
       dispatch,
@@ -4154,7 +4230,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         downTab={downTab}
         upTab={upTab}
         hasProductNeighbors={selectedNodeHasProductNeighbors}
-        onFetchTransformations={handleOpenFetchTransformations}
+        onFetchTransformations={readOnly ? undefined : handleOpenFetchTransformations}
         linkedProducts={linkedProducts}
         onFocusLinkedProduct={handleFocusLinkedProduct}
         readOnly={structureLocked}
@@ -4257,7 +4333,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
             onCancel={() => setShowClearConfirm(false)}
           />
         ))}
-      {insertTrState?.open && (
+      {insertTrState?.open && !readOnly && (
         <TransformationBetweenModal
           sources={insertTrPair.sources}
           targets={insertTrPair.targets}
@@ -4269,6 +4345,8 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
           canGoUp={insertTrPair.canGoUp}
           loading={insertTrState.loading}
           error={insertTrState.error}
+          review={insertTrState.review}
+          reviewRequired={Boolean(submitLiveEdit)}
           defaultSystemPrompt={defaultTransformationsBetweenPrompt}
           customSystemPrompt={insertTrState.customSystemPrompt}
           isPromptDirty={insertTrState.isPromptDirty}
@@ -4294,17 +4372,21 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
                 : s,
             )
           }
-          onConfirm={handleFetchTransformations}
+          onConfirm={insertTrState.review ? handleApplyTransformations : handleFetchTransformations}
+          onRetry={insertTrState.review ? handleFetchTransformations : undefined}
           // Закрытие во время запроса ничего не отменяет: он идёт минутами,
           // результат ляжет на полотно и при закрытой модалке, о готовности
           // скажет уведомление. Поэтому гасим только видимость — вернувшись,
           // человек увидит тот же запрос. А когда ждать нечего, состояние
           // выбрасываем: незачем хранить форму, которую никто не открывал.
-          onClose={() =>
-            setInsertTrState((s) =>
-              s && (s.loading || s.error) ? { ...s, open: false } : null,
-            )
-          }
+          onClose={() => {
+            if (insertTrState.review && !insertTrState.loading) {
+              clearGraphBuild(`transformation::${insertTrState.nodeId}`);
+              setInsertTrState(null);
+            } else {
+              setInsertTrState((s) => s && (s.loading || s.error) ? { ...s, open: false } : null);
+            }
+          }}
         />
       )}
     </div>

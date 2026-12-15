@@ -420,3 +420,15 @@
 .primaryArrow {
   transform: rotate(-90deg);
 }
+.review {
+  margin: 0 20px 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  max-height: 220px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.review ul { margin: 8px 0 0; padding-left: 20px; }
+.review li + li { margin-top: 8px; }
+.review p { margin: 4px 0 0; white-space: pre-wrap; }

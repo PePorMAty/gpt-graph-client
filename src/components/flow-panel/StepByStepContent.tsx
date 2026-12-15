@@ -1255,11 +1255,12 @@ export const StepByStepContent: FC<StepByStepContentProps> = ({
           outcome={pendingStepOutcome}
           sufficiency={aggregateSufficiency}
           autoAccept={autoUntil === "add"}
-          onAccept={(filteredStep) => {
-            onAcceptStep?.(undefined, filteredStep);
-            if (autoUntil && autoStepActive()) {
+          onAccept={async (filteredStep) => {
+            const accepted = await onAcceptStep?.(undefined, filteredStep);
+            if (accepted !== false && autoUntil && autoStepActive()) {
               finishAutoStep({ status: "added", partial: aggregateSufficiency === "partial" });
             }
+            return accepted;
           }}
           // Перестроение тем же путём, что и «Построить шаг»: с текущим
           // промптом и выбранными провайдером/моделью.

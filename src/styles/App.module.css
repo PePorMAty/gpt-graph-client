@@ -15,6 +15,23 @@
   min-height: 0;
 }
 
+.buildActivity {
+  display: flex;
+  flex: none;
+  gap: var(--s-4);
+  overflow-x: auto;
+  margin: 0;
+  padding: var(--s-2) var(--s-4);
+  border-top: 1px solid var(--c-border);
+  background: var(--c-surface);
+  color: var(--c-text-muted);
+  font-size: var(--fs-sm);
+  list-style: none;
+}
+
+.buildActivity li { flex: none; }
+.buildActivity strong { color: var(--c-text); }
+
 /* Рабочая область справа от рельса. Плавающие панели и рельсы холста
    позиционируются относительно неё. */
 .content {

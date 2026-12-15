@@ -22,6 +22,7 @@ import { loadGraphFromFile } from "./store/slices/gptSlice";
 import { clearLibrary, clearOpenedGraph, setOpenedAccess, setOpenedLiveSync } from "./store/slices/savedGraphSlice";
 import { useCanvasSession } from "./hooks/useCanvasSession";
 import { useLiveGraph } from "./hooks/useLiveGraph";
+import type { BuildStage } from "./store/liveGraphOperations";
 
 import styles from "./styles/App.module.css";
 
@@ -33,6 +34,16 @@ const PANEL_SECTIONS: RailSection[] = [
   "bookmarks",
   "history",
 ];
+
+const BUILD_STAGES: Record<BuildStage, string> = {
+  sources: "ищет источники",
+  aggregate: "обобщает источники",
+  building: "выполняет запрос",
+  review: "проверяет результат",
+  applying: "сохраняет результат",
+  done: "добавил результат",
+  error: "запрос требует внимания",
+};
 
 function Workspace() {
   const location = useLocation();
@@ -195,7 +206,7 @@ function Workspace() {
           {/* При переходах в библиотеку сохраняем полотно и положение камеры. */}
           <div className={`${styles.canvasLayer} ${isGraphScreen ? "" : styles.hiddenCanvas}`} inert={!isGraphScreen}>
             <Flow active={isGraphScreen && graphAllowed} pilotGraph={pilotCopy || openedLiveSync} pilotReadOnly={graphReadOnly}
-              viewerGraph={graphAllowed && openedAccess?.role === "viewer"} submitLiveEdit={live.submit} />
+              viewerGraph={graphAllowed && openedAccess?.role === "viewer"} submitLiveEdit={live.submit} reportBuildActivity={live.report} />
           </div>
 
           {panelOpen && panelSection && !graphReadOnly && (
@@ -218,6 +229,15 @@ function Workspace() {
         </div>
       </div>
 
+      {isGraphScreen && graphAllowed && live.tasks.length > 0 && (
+        <ul className={styles.buildActivity} aria-label="Запросы на графе" aria-live="polite">
+          {live.tasks.map((task) => (
+            <li key={task.taskId}>
+              <strong>{task.actorName}</strong> · {task.kind === "step" ? "Шаг" : "Преобразование"} · {BUILD_STAGES[task.stage]}
+            </li>
+          ))}
+        </ul>
+      )}
       {isGraphScreen && graphAllowed && <StatusBar liveStatus={live.status} />}
 
       {!hasSavedGraph && <ShareGraphModal isOpen={shareOpen} onClose={() => setShareOpen(false)} />}

@@ -53,6 +53,7 @@ import {
 } from "../../utils/getDirectProductNeighbors";
 import { findRootNodeId } from "../../utils/findRootNodeId";
 import { getLeafNodes } from "../../utils/getLeafNodes";
+import type { GeneratedChange } from "../liveGraphOperations";
 import { fetchProductCard } from "../api/product-card-api";
 import { fetchTechDescription } from "../api/tech-description-api";
 import { parseAlternatives, alternativeKey } from "../../utils/parseAlternatives";
@@ -117,6 +118,7 @@ export const sourcesPoolKey = (
 
 /** Что приходит в acceptPendingStep. */
 type AcceptStepPayload = {
+  operationNamespace?: string;
   sessionKey: string;
   selectedContinueProductNodeId?: string;
   filteredStep?: StepChainApiStep;
@@ -144,6 +146,7 @@ function acceptStepInto(state: InitialGraphStateI, payload: AcceptStepPayload) {
     isAlternativeFirstStep,
     anchorAggregatedText,
     altAcceptKey,
+    operationNamespace,
   } = payload;
   const session = state.stepChainSessions[sessionKey];
   if (!session || !session.pendingStep) return;
@@ -169,6 +172,7 @@ function acceptStepInto(state: InitialGraphStateI, payload: AcceptStepPayload) {
 
   const { nodes, edges, stepRecord } = stepToFlow(session.pendingStep, {
     sessionKey,
+    idNamespace: operationNamespace,
     rootNodeId: session.rootNodeId,
     direction: session.direction,
     anchorNodeId: session.currentProductNodeId,
@@ -921,6 +925,30 @@ const gptSlice = createSlice({
         ...payload.removedEdges.map((id) => ({ type: "remove" as const, id })),
         ...payload.addedEdges.map((item) => ({ type: "add" as const, item })),
       ], state.data.edges);
+    },
+    applyGeneratedChange(state, { payload }: PayloadAction<GeneratedChange>) {
+      const removed = new Set(payload.removedNodes);
+      const removedEdges = new Set(payload.removedEdges);
+      const updates = new Map(payload.updatedNodes.map((update) => [update.id, update]));
+      state.data.nodes = state.data.nodes.filter(({ id }) => !removed.has(id)).map((node) => {
+        const update = updates.get(node.id);
+        if (!update) return node;
+        return {
+          ...node, ...(update.position && { position: update.position }),
+          ...(update.data && { data: { ...node.data, ...update.data } }),
+        };
+      });
+      state.data.nodes.push(...payload.addedNodes);
+      state.data.edges = state.data.edges.filter(({ id, source, target }) =>
+        !removedEdges.has(id) && !removed.has(source) && !removed.has(target));
+      state.data.edges.push(...payload.addedEdges);
+    },
+    completeGeneratedStep(state, { payload }: PayloadAction<Pick<InitialGraphStateI,
+      "stepChainSessions" | "sourcesPool" | "needsFreshSources" | "acceptedStepAlternatives">>) {
+      Object.assign(state.stepChainSessions, payload.stepChainSessions);
+      Object.assign(state.sourcesPool, payload.sourcesPool);
+      Object.assign(state.needsFreshSources, payload.needsFreshSources);
+      Object.assign(state.acceptedStepAlternatives, payload.acceptedStepAlternatives);
     },
     refreshLiveLeaves(state) {
       state.leafNodes = getLeafNodes(state.data.nodes, state.data.edges);
@@ -2255,6 +2283,8 @@ const gptSlice = createSlice({
 export const {
   appendLiveNodes,
   applyLiveConnection,
+  applyGeneratedChange,
+  completeGeneratedStep,
   refreshLiveLeaves,
   restoreMaterialBalances,
   connectWithFlow,

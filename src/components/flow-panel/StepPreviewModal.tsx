@@ -79,7 +79,7 @@ interface StepPreviewModalProps {
    * шаг строить можно, но список стоит проверить.
    */
   sufficiency?: StepSufficiency | null;
-  onAccept: (filteredStep: StepChainApiStep) => void;
+  onAccept: (filteredStep: StepChainApiStep) => void | boolean | Promise<void | boolean>;
   /**
    * Автопилот чата (stepAutopilot.ts): добавить шаг самим — как «Добавить
    * шаг» со всем отмеченным, когда проверка шага моделью закончилась.
@@ -123,6 +123,8 @@ export const StepPreviewModal: FC<StepPreviewModalProps> = ({
   const check = useStepCheck(step, anchorProductName, direction);
   const [fixed, setFixed] = useState<{ forId: string; step: StepChainApiStep } | null>(null);
   const [applying, setApplying] = useState(false);
+  const accepting = useRef(false);
+  const [savingStep, setSavingStep] = useState(false);
   const shown = fixed?.forId === step.transformation.id ? fixed.step : step;
   const applyFix = async () => {
     if (check.state?.status !== "done") return;
@@ -214,7 +216,7 @@ export const StepPreviewModal: FC<StepPreviewModalProps> = ({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onReject();
+      if (e.key === "Escape" && !accepting.current) onReject();
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
@@ -247,7 +249,8 @@ export const StepPreviewModal: FC<StepPreviewModalProps> = ({
     });
   };
 
-  const handleAccept = () => {
+  const handleAccept = async () => {
+    if (accepting.current) return;
     const filteredStep: StepChainApiStep = {
       ...shown,
       inputProducts: [
@@ -266,14 +269,21 @@ export const StepPreviewModal: FC<StepPreviewModalProps> = ({
           }
         : {}),
     };
-    onAccept(filteredStep);
+    accepting.current = true;
+    setSavingStep(true);
+    try {
+      await onAccept(filteredStep);
+    } finally {
+      accepting.current = false;
+      setSavingStep(false);
+    }
   };
 
   const autoAccepted = useRef(false);
   useEffect(() => {
     if (!autoAccept || autoAccepted.current || check.state?.status === "loading") return;
     autoAccepted.current = true;
-    handleAccept();
+    void handleAccept();
   });
 
   /** Список продуктов одной стороны — вид у входов и выходов один. */
@@ -591,20 +601,21 @@ export const StepPreviewModal: FC<StepPreviewModalProps> = ({
         </div>
 
         <div className={styles.actions}>
-          <button type="button" className={styles.cancelBtn} onClick={onReject}>
+          <button type="button" className={styles.cancelBtn} onClick={onReject} disabled={savingStep}>
             Назад к обобщению
           </button>
           <span className={styles.actionsRight}>
-            <button type="button" className={styles.retryBtn} onClick={onRetry}>
+            <button type="button" className={styles.retryBtn} onClick={onRetry} disabled={savingStep}>
               Повторить запрос
             </button>
             <button
               type="button"
               className={styles.acceptBtn}
-              onClick={handleAccept}
+              onClick={() => void handleAccept()}
+              disabled={savingStep}
             >
               <PlusIcon size={17} />
-              Добавить шаг
+              {savingStep ? "Сохраняем шаг…" : "Добавить шаг"}
             </button>
           </span>
         </div>
@@ -614,7 +625,7 @@ export const StepPreviewModal: FC<StepPreviewModalProps> = ({
   if (inline) return <div className={styles.inline}>{body}</div>;
 
   return (
-    <div className={styles.overlay} onClick={onReject}>
+    <div className={styles.overlay} onClick={() => { if (!accepting.current) onReject(); }}>
       <div
         className={styles.window}
         onClick={(e) => e.stopPropagation()}
@@ -627,6 +638,7 @@ export const StepPreviewModal: FC<StepPreviewModalProps> = ({
             type="button"
             className={styles.closeX}
             onClick={onReject}
+            disabled={savingStep}
             aria-label="Закрыть"
           >
             <CloseIcon size={20} />

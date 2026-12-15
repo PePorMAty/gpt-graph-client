@@ -31,6 +31,8 @@ interface Props {
 
   loading: boolean;
   error: string | null;
+  review?: { name: string; description?: string }[];
+  reviewRequired: boolean;
 
   defaultSystemPrompt: string;
   customSystemPrompt: string;
@@ -39,6 +41,7 @@ interface Props {
   onResetSystemPrompt: () => void;
 
   onConfirm: () => void;
+  onRetry?: () => void;
   onClose: () => void;
 }
 
@@ -51,10 +54,8 @@ interface Props {
  * несколько. Выбор остаётся один — в какую сторону по цепочке смотреть, и от
  * него зависит, кто из двух сторон исходный, а кто целевой.
  *
- * Закрыть можно не дожидаясь ответа: запрос идёт минутами, держать человека в
- * модалке незачем. Он продолжается в фоне, результат ложится на полотно сам, о
- * готовности скажет уведомление. Поэтому «Отмена» во время запроса называется
- * «Свернуть» — ничего не отменяется, и обещать этого нельзя.
+ * Запрос можно свернуть. В совместном графе результат ждёт подтверждения,
+ * а на личном полотне применяется сразу.
  */
 export const TransformationBetweenModal: FC<Props> = ({
   sources,
@@ -65,12 +66,15 @@ export const TransformationBetweenModal: FC<Props> = ({
   canGoUp,
   loading,
   error,
+  review,
+  reviewRequired,
   defaultSystemPrompt,
   customSystemPrompt,
   isPromptDirty,
   onChangeCustomSystemPrompt,
   onResetSystemPrompt,
   onConfirm,
+  onRetry,
   onClose,
 }) => {
   const [isPromptOpen, setIsPromptOpen] = useState(false);
@@ -189,7 +193,7 @@ export const TransformationBetweenModal: FC<Props> = ({
                 onClick={() => onChangeDirection(value)}
                 // Сторону без соседей не запрещаем молча: кнопка остаётся
                 // видимой и говорит, почему по ней нечего искать.
-                disabled={loading || !enabled}
+                disabled={loading || Boolean(review) || !enabled}
                 title={enabled ? undefined : "В эту сторону соседних продуктов нет"}
               >
                 <span className={styles.directionIcon}>{icon}</span>
@@ -238,12 +242,22 @@ export const TransformationBetweenModal: FC<Props> = ({
           )}
         </div>
 
+        {review && <section className={styles.review} aria-label="Предпросмотр преобразований">
+          <strong>Что добавится в граф</strong>
+          <ul>
+            {review.map(({ name, description }, index) => (
+              <li key={index}><strong>{name}</strong>{description && <p>{description}</p>}</li>
+            ))}
+          </ul>
+        </section>}
+
         {loading && (
           <div className={styles.running} role="status">
             <span className={styles.spinner} aria-hidden="true" />
             <span>
-              Идёт запрос. Можно свернуть — преобразование появится на полотне
-              само, о готовности скажет уведомление.
+              {review ? "Сохраняем преобразование в общем графе." : reviewRequired
+                ? "Идёт запрос. Найденное преобразование можно будет проверить перед добавлением."
+                : "Идёт запрос. Можно свернуть — результат появится на полотне."}
             </span>
           </div>
         )}
@@ -254,20 +268,21 @@ export const TransformationBetweenModal: FC<Props> = ({
           <button type="button" className={styles.secondary} onClick={onClose}>
             {loading ? "Свернуть" : "Отмена"}
           </button>
+          {onRetry && <button type="button" className={styles.secondary} disabled={loading} onClick={onRetry}>Повторить запрос</button>}
           <button
             type="button"
             className={`${styles.primary} ${loading ? styles.primaryBusy : ""}`}
             onClick={onConfirm}
-            disabled={loading || isEmpty}
+            disabled={loading || isEmpty || Boolean(review && error)}
           >
             {loading ? (
               <>
                 <span className={styles.spinnerOnBrand} aria-hidden="true" />
-                Запрос идёт…
+                {review ? "Сохраняем…" : "Запрос идёт…"}
               </>
             ) : (
               <>
-                {error ? "Повторить" : "Получить преобразование"}
+                {review ? "Добавить в общий граф" : error ? "Повторить" : "Получить преобразование"}
                 <ArrowDownIcon size={17} className={styles.primaryArrow} />
               </>
             )}

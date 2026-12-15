@@ -1,0 +1,142 @@
+import { useCallback, useRef } from "react";
+import { useStore } from "react-redux";
+import type { RootState } from "../store/store";
+import { useAppDispatch } from "../store/hooks";
+import graphReducer, { acceptPendingStep, completeGeneratedStep, insertTransformationsForNeighbors } from "../store/slices/gptSlice";
+import type { BuildActivity, BuildStage, GeneratedChange, ReportBuildActivity, SubmitLiveEdit } from "../store/liveGraphOperations";
+import { showToast } from "../components/toast/toastStore";
+
+type GraphData = RootState["graph"]["data"];
+type BuildAction = ReturnType<typeof acceptPendingStep | typeof insertTransformationsForNeighbors>;
+type BuildRun = Omit<BuildActivity, "actorName"> & {
+  key: string;
+  graphId: string;
+  version: number;
+  loadSeq: number;
+  applying?: boolean;
+};
+
+function generatedPatch(before: GraphData, after: GraphData): GeneratedChange {
+  const priorNodes = new Map(before.nodes.map((node) => [node.id, node]));
+  const priorEdges = new Set(before.edges.map((edge) => edge.id));
+  const nextNodes = new Set(after.nodes.map((node) => node.id));
+  const nextEdges = new Set(after.edges.map((edge) => edge.id));
+  const updatedNodes: GeneratedChange["updatedNodes"] = [];
+  for (const node of after.nodes) {
+    const previous = priorNodes.get(node.id);
+    if (!previous || previous === node) continue;
+    const { presentations, presentationColor, labelsByPresentation } = node.data;
+    const fields = { presentations, presentationColor, labelsByPresentation };
+    const data = Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== previous.data[key]));
+    const moved = previous.position.x !== node.position.x || previous.position.y !== node.position.y;
+    if (moved || Object.keys(data).length) {
+      updatedNodes.push({ id: node.id, ...(moved && { position: node.position }), ...(Object.keys(data).length && { data }) });
+    }
+  }
+  return {
+    kind: "apply_generation", updatedNodes,
+    addedNodes: after.nodes.filter(({ id }) => !priorNodes.has(id)),
+    addedEdges: after.edges.filter(({ id }) => !priorEdges.has(id)),
+    removedNodes: before.nodes.filter(({ id }) => !nextNodes.has(id)).map(({ id }) => id),
+    removedEdges: before.edges.filter(({ id }) => !nextEdges.has(id)).map(({ id }) => id),
+  };
+}
+
+const updatedEntries = <T>(before: Record<string, T>, after: Record<string, T>, current: Record<string, T>) =>
+  Object.fromEntries(Object.entries(after).filter(([key, value]) => before[key] !== value && current[key] === before[key]));
+
+export function useGraphBuild(submit: SubmitLiveEdit | undefined, report: ReportBuildActivity | undefined) {
+  const store = useStore<RootState>();
+  const dispatch = useAppDispatch();
+  const runs = useRef(new Map<string, BuildRun>());
+  const inGraph = useCallback((run: BuildRun) => {
+    const state = store.getState();
+    return state.savedGraphs.openedGraphId === run.graphId && state.graph.loadSeq === run.loadSeq;
+  }, [store]);
+
+  const announce = useCallback((run: BuildRun, stage: BuildStage | "clear") => {
+    if (runs.current.get(run.key) !== run || !inGraph(run)) return;
+    report?.({ taskId: run.taskId, nodeId: run.nodeId, kind: run.kind, stage });
+    if (stage === "clear" || stage === "done") runs.current.delete(run.key);
+  }, [inGraph, report]);
+
+  const begin = useCallback((key: string, nodeId: string, kind: BuildActivity["kind"], stage: BuildStage) => {
+    const { savedGraphs, graph } = store.getState();
+    const { openedGraphId, openedGraphVersion } = savedGraphs;
+    if (!report || !openedGraphId || openedGraphVersion == null) return;
+    for (const [id, run] of runs.current) if (!inGraph(run)) runs.current.delete(id);
+    const existing = runs.current.get(key);
+    const run: BuildRun = {
+      key, kind, stage, nodeId, graphId: openedGraphId, version: openedGraphVersion, loadSeq: graph.loadSeq,
+      taskId: existing && inGraph(existing) ? existing.taskId : crypto.randomUUID(),
+    };
+    runs.current.set(key, run);
+    announce(run, stage);
+    return run;
+  }, [announce, inGraph, report, store]);
+
+  const clear = useCallback((key: string) => {
+    const run = runs.current.get(key);
+    if (run && !run.applying) announce(run, "clear");
+  }, [announce]);
+
+  const publish = useCallback(async (key: string, action: BuildAction, expectedRun?: BuildRun) => {
+    if (!submit) {
+      dispatch(action);
+      return true;
+    }
+    const run = runs.current.get(key);
+    if (run?.applying) return false;
+    const before = store.getState();
+    if (!run || run.stage !== "building" || !inGraph(run) ||
+        (expectedRun && expectedRun !== run) || before.savedGraphs.openedGraphVersion !== run.version) {
+      if (run && (!expectedRun || expectedRun === run)) announce(run, "error");
+      showToast("error", "Граф или запрос изменились. Постройте результат заново для текущей версии.");
+      return false;
+    }
+    const step = acceptPendingStep.match(action);
+    let after;
+    try {
+      after = graphReducer(before.graph, step
+        ? acceptPendingStep({ ...action.payload, operationNamespace: run.taskId })
+        : action);
+    } catch {
+      announce(run, "error");
+      showToast("error", "Не удалось подготовить результат для текущего графа.");
+      return false;
+    }
+    const patch = generatedPatch(before.graph.data, after.data);
+    const completeStep = () => {
+      if (!step || !inGraph(run)) return;
+      const current = store.getState().graph;
+      dispatch(completeGeneratedStep({
+        stepChainSessions: updatedEntries(before.graph.stepChainSessions, after.stepChainSessions, current.stepChainSessions),
+        sourcesPool: updatedEntries(before.graph.sourcesPool, after.sourcesPool, current.sourcesPool),
+        needsFreshSources: updatedEntries(before.graph.needsFreshSources, after.needsFreshSources, current.needsFreshSources),
+        acceptedStepAlternatives: updatedEntries(before.graph.acceptedStepAlternatives, after.acceptedStepAlternatives, current.acceptedStepAlternatives),
+      }));
+    };
+
+    if (!patch.addedNodes.length && !patch.addedEdges.length) {
+      if (step) completeStep();
+      announce(run, "clear");
+      return step;
+    }
+    run.applying = true;
+    announce(run, "applying");
+    try {
+      if (!await submit({ ...patch, baseVersion: run.version, anchorId: run.nodeId })) {
+        announce(run, "error");
+        return false;
+      }
+      if (!inGraph(run)) return false;
+      completeStep();
+      announce(run, "done");
+      return true;
+    } finally {
+      run.applying = false;
+    }
+  }, [announce, dispatch, inGraph, store, submit]);
+
+  return { begin, announce, clear, publish };
+}

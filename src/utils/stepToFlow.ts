@@ -17,6 +17,7 @@ import {
 
 export interface StepToFlowOpts {
   sessionKey: string;
+  idNamespace?: string;
   rootNodeId: string;
   direction: "up" | "down";
   anchorNodeId: string;
@@ -93,6 +94,7 @@ export function stepToFlow(
 ): { nodes: CustomNode[]; edges: Edge[]; stepRecord: StepRecord } {
   const {
     sessionKey,
+    idNamespace = sessionKey,
     rootNodeId,
     direction,
     anchorNodeId,
@@ -412,7 +414,7 @@ export function stepToFlow(
   const trId = step.transformation.id || String(stepNumber);
   const trFlowId = reusedTrNode
     ? reusedTrNode.id
-    : `step::${sessionKey}::tr::${stepNumber}::${trId}`;
+    : `step::${idNamespace}::tr::${stepNumber}::${trId}`;
   const trX = reusedTrNode
     ? reusedTrNode.position.x
     : (anchorX + placedNear.reduce((sum, n) => sum + n.position.x, 0)) /
@@ -452,7 +454,7 @@ export function stepToFlow(
 
   // --- 5) ребро: anchor → transformation (у реюза его может и не быть) ---
   if (!linked.has(anchorNodeId)) {
-    const anchorToTrEdgeId = `step::${sessionKey}::e::${anchorNodeId}::${trFlowId}`;
+    const anchorToTrEdgeId = `step::${idNamespace}::e::${anchorNodeId}::${trFlowId}`;
     edges.push({
       id: anchorToTrEdgeId,
       source: anchorNodeId,
@@ -482,8 +484,8 @@ export function stepToFlow(
     // другом шаге может быть основным.
     const link = (pid: string) => {
       const edgeId = isFar
-        ? `step::${sessionKey}::e::${trFlowId}::${pid}`
-        : `step::${sessionKey}::e::${pid}::${trFlowId}`;
+        ? `step::${idNamespace}::e::${trFlowId}::${pid}`
+        : `step::${idNamespace}::e::${pid}::${trFlowId}`;
       edges.push({
         id: edgeId,
         source: isFar ? trFlowId : pid,
@@ -514,7 +516,7 @@ export function stepToFlow(
         /\s+/g,
         "_",
       );
-      const pFlowId = `step::${sessionKey}::pid::${stepNumber}::${sanitizedName}`;
+      const pFlowId = `step::${idNamespace}::pid::${stepNumber}::${sanitizedName}`;
 
       const node: CustomNode = {
         id: pFlowId,
@@ -565,7 +567,7 @@ export function stepToFlow(
   // Узел предка не двигаем и в продолжения шага не берём: он уже стоит выше.
   for (const r of recycleProducts) {
     const pid = r.existingNodeId!;
-    const edgeId = `step::${sessionKey}::e::${trFlowId}::${pid}`;
+    const edgeId = `step::${idNamespace}::e::${trFlowId}::${pid}`;
     edges.push({
       id: edgeId,
       source: trFlowId,

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "react-redux";
 import axios from "axios";
-import type { LiveOperation, LiveRequest, SubmitLiveEdit } from "../store/liveGraphOperations";
+import type { BuildActivity, LiveOperation, LiveRequest, ReportBuildActivity, SubmitLiveEdit } from "../store/liveGraphOperations";
 import type { RootState } from "../store/store";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { getPilotSession, refreshPilotSession } from "../store/api/pilot-auth";
-import { appendLiveNodes, applyLiveConnection, onNodesChange, refreshLiveLeaves, removeEdge, removeNodes, updateNodeData } from "../store/slices/gptSlice";
+import { appendLiveNodes, applyGeneratedChange, applyLiveConnection, onNodesChange, refreshLiveLeaves, removeEdge, removeNodes, updateNodeData } from "../store/slices/gptSlice";
 import { clearStepState } from "../store/slices/sourcesSlice";
 import { markGraphSaved, setLiveVersion, setOpenedAccess, setOpenedLiveSync } from "../store/slices/savedGraphSlice";
 import { graphSignature } from "../utils/graphSignature";
@@ -13,7 +13,8 @@ import { showToast } from "../components/toast/toastStore";
 
 export type LiveGraphStatus = "connecting" | "ready" | "offline" | "snapshot";
 
-type StreamMessage = { type: "ready" | "snapshot" } | { type: "operations"; operations: LiveOperation[] };
+type StreamMessage = { type: "ready" | "snapshot" } | { type: "operations"; operations: LiveOperation[] }
+  | { type: "build-activity"; tasks: BuildActivity[] };
 
 export function useLiveGraph(graphId: string | null, revision: number) {
   const store = useStore<RootState>();
@@ -21,6 +22,8 @@ export function useLiveGraph(graphId: string | null, revision: number) {
   const loadSeq = useAppSelector((state) => state.graph.loadSeq);
   const [status, setStatus] = useState<LiveGraphStatus>("connecting");
   const pendingWrite = useRef<Promise<unknown>>(Promise.resolve());
+  const pendingActivity = useRef<Promise<unknown>>(Promise.resolve());
+  const [activity, setActivity] = useState<{ graphId: string; tasks: BuildActivity[] } | null>(null);
 
   const apply = useCallback((operations: LiveOperation[]) => {
     const { graph: { data, loadSeq: currentLoad }, savedGraphs } = store.getState();
@@ -63,6 +66,10 @@ export function useLiveGraph(graphId: string | null, revision: number) {
           dispatch(applyLiveConnection(change));
           updateLeaves = true;
           break;
+        case "apply_generation":
+          dispatch(applyGeneratedChange(change));
+          updateLeaves = true;
+          break;
       }
     }
     if (updateLeaves) dispatch(refreshLiveLeaves());
@@ -99,7 +106,7 @@ export function useLiveGraph(graphId: string | null, revision: number) {
         url.protocol = "wss:";
         url.searchParams.set("id", id);
         url.searchParams.set("after", String(openedGraphVersion));
-        url.searchParams.set("protocol", "2");
+        url.searchParams.set("protocol", "3");
         const connection = new WebSocket(url);
         socket = connection;
         let needsSnapshot = false;
@@ -114,12 +121,15 @@ export function useLiveGraph(graphId: string | null, revision: number) {
             // полотно и прежнюю версию до явного открытия свежего графа.
             needsSnapshot = true;
             setStatus("snapshot");
+          } else if (message.type === "build-activity") {
+            setActivity({ graphId: id, tasks: message.tasks });
           } else if (message.type === "operations" && !apply(message.operations)) {
             connection.close();
           }
         };
         connection.onclose = ({ code }) => {
           if (stopped || getPilotSession().revision !== revision) return;
+          setActivity(null);
           if (code === 4403) {
             dispatch(setOpenedAccess({ id, access: { userId: user.id, revision, role: null } }));
             return;
@@ -180,5 +190,20 @@ export function useLiveGraph(graphId: string | null, revision: number) {
     return queued;
   }, [apply, graphId, loadSeq, revision, store]);
 
-  return { status: graphId ? status : undefined, submit: graphId ? submit : undefined };
+  const report: ReportBuildActivity = useCallback((task) => {
+    if (!graphId) return;
+    pendingActivity.current = pendingActivity.current.then(async () => {
+      const { savedGraphs, graph } = store.getState();
+      if (savedGraphs.openedGraphId !== graphId || graph.loadSeq !== loadSeq || getPilotSession().revision !== revision) return;
+      const url = `${import.meta.env.VITE_API_URL}/graph-files/${encodeURIComponent(graphId)}/live-build-activity`;
+      await axios.post(url, task, { timeout: 5000 }).catch(() => undefined);
+    });
+  }, [graphId, loadSeq, revision, store]);
+
+  return {
+    status: graphId ? status : undefined,
+    submit: graphId ? submit : undefined,
+    report: graphId ? report : undefined,
+    tasks: graphId && activity?.graphId === graphId ? activity.tasks : [],
+  };
 }

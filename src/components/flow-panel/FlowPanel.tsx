@@ -1163,9 +1163,10 @@ const PanelBuildViewInner: FC<{
             // Шаг принят — окно закрывается. Держать его открытым незачем:
             // построенное уже на полотне, а мастер показывал бы первый экран
             // так, будто ничего не произошло.
-            onAcceptStep={(nodeId, filteredStep) => {
-              tab.onAcceptStep?.(nodeId, filteredStep);
-              onBack?.();
+            onAcceptStep={async (nodeId, filteredStep) => {
+              const accepted = await tab.onAcceptStep?.(nodeId, filteredStep);
+              if (accepted !== false) onBack?.();
+              return accepted;
             }}
           />
         </>

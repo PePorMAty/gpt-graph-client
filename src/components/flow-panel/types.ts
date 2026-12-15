@@ -104,7 +104,7 @@ export interface DirectionTabProps {
   onAcceptStep?: (
     selectedContinueProductNodeId?: string,
     filteredStep?: StepChainApiStep,
-  ) => void;
+  ) => void | boolean | Promise<void | boolean>;
   onRejectStep?: () => void;
   onUndoStep?: () => void;
 
