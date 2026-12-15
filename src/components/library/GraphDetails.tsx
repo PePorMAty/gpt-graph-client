@@ -39,7 +39,7 @@ interface GraphDetailsProps {
   items: SavedGraphMeta[];
   onOpen: () => void;
   onRename: () => void;
-  onDelete: () => void;
+  onDelete?: () => void;
   onShare?: () => void;
   /** Положить выбранный граф на полотно, не уходя из библиотеки. */
   onOpenBase: () => Promise<boolean>;
@@ -210,13 +210,13 @@ export const GraphDetails = ({
           >
             Экспорт
           </Button>
-          {onShare && isOwner && <Button onClick={onShare} icon={<LinkIcon size={16} />}>Поделиться</Button>}
-          {isOwner && <Button
+          {onShare && isOwner && <Button onClick={onShare} icon={<LinkIcon size={16} />}>{meta.shared ? "Управлять доступом" : "Поделиться"}</Button>}
+          {isOwner && onDelete && <Button
             variant="ghost"
             onClick={onDelete}
             icon={<TrashIcon size={16} />}
           >
-            Удалить
+            Удалить граф
           </Button>}
         </div>
       </header>

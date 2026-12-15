@@ -16,7 +16,8 @@ import { ToastContainer } from "./components/toast/ToastContainer";
 import { useAppDispatch, useAppSelector } from "./store/hooks";
 import { setBalanceMode } from "./store/slices/materialBalanceSlice";
 import { PilotAccount } from "./components/pilot-account/PilotAccount";
-import { initializePilotSession, listPilotGraphs, supportsPilotAuth, usePilotSession } from "./store/api/pilot-auth";
+import { getMyGraphRole, initializePilotSession, supportsPilotAuth, usePilotSession } from "./store/api/pilot-auth";
+import { GraphShareDialog } from "./components/library/GraphShareDialog";
 import { loadGraphFromFile } from "./store/slices/gptSlice";
 import { clearLibrary, clearOpenedGraph, setOpenedAccess } from "./store/slices/savedGraphSlice";
 import { useCanvasSession } from "./hooks/useCanvasSession";
@@ -40,6 +41,7 @@ function Workspace() {
 
   const [section, setSection] = useState<RailSection>("graph");
   const [shareOpen, setShareOpen] = useState(false);
+  const [accessGraphId, setAccessGraphId] = useState<string | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
   const [invite, setInvite] = useState("");
   const auth = usePilotSession();
@@ -52,6 +54,7 @@ function Workspace() {
   const pilotCopy = /^pilot-[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}\.json$/.test(openedGraphId ?? "");
   const graphAllowed = !canvasSession.restoring && (!hasSavedGraph || Boolean(openedAccess?.userId === auth.user?.id && graphRevision === auth.revision && openedAccess?.role));
   const graphReadOnly = hasSavedGraph && (!graphAllowed || openedAccess?.role === "viewer");
+  const canManageGraph = isGraphScreen && graphAllowed && openedAccess?.role === "owner";
   const live = useLiveGraph(openedLiveSync && graphAllowed ? openedGraphId : null, auth.revision);
 
   useEffect(() => { initializePilotSession(); }, []);
@@ -69,15 +72,21 @@ function Workspace() {
     if (!openedGraphId || !graphUserId || graphUserId !== auth.user?.id) return;
     let active = true;
     const check = () => {
-      void listPilotGraphs().then((graphs) => {
+      void getMyGraphRole(openedGraphId).then((role) => {
         if (!active) return;
-        const role = graphs.find((graph) => graph.id === openedGraphId)?.pilotRole ?? null;
         dispatch(setOpenedAccess({ id: openedGraphId, access: { userId: graphUserId, role, revision: auth.revision } }));
       }).catch(() => {});
     };
     if (graphRevision !== auth.revision) check();
     window.addEventListener("focus", check);
-    return () => { active = false; window.removeEventListener("focus", check); };
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") check();
+    }, 15_000);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", check);
+      window.clearInterval(timer);
+    };
   }, [openedGraphId, graphUserId, graphRevision, auth.user?.id, auth.revision, dispatch]);
 
   const handleRailSelect = useCallback((next: RailSection) => {
@@ -145,6 +154,7 @@ function Workspace() {
   return (
     <div className={styles.shell}>
       <TopBar onShare={hasSavedGraph ? undefined : () => setShareOpen(true)}
+        onManageAccess={canManageGraph ? () => setAccessGraphId(openedGraphId) : undefined}
         showLibrary={Boolean(auth.user)}
         account={canSignIn ? (auth.user?.name ?? "Войти") : undefined} onAccount={() => setAccountOpen(true)} />
 
@@ -210,6 +220,9 @@ function Workspace() {
       {isGraphScreen && graphAllowed && <StatusBar liveStatus={live.status} />}
 
       {!hasSavedGraph && <ShareGraphModal isOpen={shareOpen} onClose={() => setShareOpen(false)} />}
+      {accessGraphId && accessGraphId === openedGraphId && canManageGraph && (
+        <GraphShareDialog key={accessGraphId} graphId={accessGraphId} onClose={() => setAccessGraphId(null)} />
+      )}
       {/* Окно «Граф изменили, пока вы работали» — сохраняют и с полотна, и из
           библиотеки, поэтому оно общее. */}
       {graphAllowed && <SaveConflictModal />}

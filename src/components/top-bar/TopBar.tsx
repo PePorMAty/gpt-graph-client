@@ -10,6 +10,7 @@ import styles from "./TopBar.module.css";
 interface TopBarProps {
   /** Открыть модалку публикации графа по ссылке (пункт меню «Экспорт»). */
   onShare?: () => void;
+  onManageAccess?: () => void;
   account?: string;
   onAccount?: () => void;
   showLibrary: boolean;
@@ -28,7 +29,7 @@ const TABS = [
  * искать там нечего, а выгрузить можно любой граф из списка — своей кнопкой
  * в его карточке.
  */
-export const TopBar = ({ onShare, account, onAccount, showLibrary }: TopBarProps) => {
+export const TopBar = ({ onShare, onManageAccess, account, onAccount, showLibrary }: TopBarProps) => {
   const { pathname } = useLocation();
   const onCanvas = pathname === "/";
 
@@ -66,6 +67,9 @@ export const TopBar = ({ onShare, account, onAccount, showLibrary }: TopBarProps
 
     <div className={styles.right}>
       {onCanvas && onShare && <ExportMenu onShare={onShare} />}
+      {onCanvas && onManageAccess && (
+        <button type="button" className={styles.account} onClick={onManageAccess}>Доступ к графу</button>
+      )}
       <HelpMenu />
       <NotificationsMenu />
       {account && <button type="button" className={styles.account} onClick={onAccount}>{account}</button>}

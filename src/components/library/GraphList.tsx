@@ -20,6 +20,7 @@ interface GraphListProps {
   onSelect: (id: string) => void;
   onRename: (graph: SavedGraphMeta) => void;
   onDelete: (graph: SavedGraphMeta) => void;
+  onManageAccess: (graph: SavedGraphMeta) => void;
   scope: "mine" | "shared";
   onScopeChange: (scope: "mine" | "shared") => void;
   sort: SortMode;
@@ -44,10 +45,10 @@ function formatDate(iso?: string | null): string {
 /** Меню строки списка: переименовать и удалить. */
 const RowMenu = ({
   onRename,
-  onDelete,
+  secondaryAction,
 }: {
   onRename: () => void;
-  onDelete?: () => void;
+  secondaryAction?: { label: string; run: () => void; danger?: boolean };
 }) => {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -80,16 +81,16 @@ const RowMenu = ({
           >
             Переименовать
           </button>
-          {onDelete && <button
+          {secondaryAction && <button
             type="button"
-            className={`${styles.rowMenuItem} ${styles.rowMenuItemDanger}`}
+            className={secondaryAction.danger ? `${styles.rowMenuItem} ${styles.rowMenuItemDanger}` : styles.rowMenuItem}
             onClick={(e) => {
               e.stopPropagation();
               setOpen(false);
-              onDelete();
+              secondaryAction.run();
             }}
           >
-            Удалить
+            {secondaryAction.label}
           </button>}
         </div>
       )}
@@ -107,6 +108,7 @@ export const GraphList = ({
   onSelect,
   onRename,
   onDelete,
+  onManageAccess,
   scope,
   onScopeChange,
   sort,
@@ -228,7 +230,7 @@ export const GraphList = ({
                   tabIndex={0}
                   onClick={() => onSelect(g.id)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
+                    if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                       e.preventDefault();
                       onSelect(g.id);
                     }
@@ -242,7 +244,11 @@ export const GraphList = ({
                   </div>
                   {g.pilotRole !== "viewer" && <RowMenu
                     onRename={() => onRename(g)}
-                    onDelete={g.pilotRole === "owner" ? () => onDelete(g) : undefined}
+                    secondaryAction={g.pilotRole === "owner" ? (
+                      scope === "mine"
+                        ? { label: "Удалить граф", run: () => onDelete(g), danger: true }
+                        : { label: "Управлять доступом", run: () => onManageAccess(g) }
+                    ) : undefined}
                   />}
                 </div>
               </li>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { useAppDispatch, useAppSelector } from "../../store/hooks";
@@ -114,10 +114,7 @@ export const LibraryScreen = () => {
     }
   }, []);
 
-  const selectedMeta = useMemo(
-    () => list.find((g) => g.id === selectedId) ?? null,
-    [list, selectedId],
-  );
+  const selectedMeta = visibleList.find((g) => g.id === selectedId) ?? null;
 
   const isDirty =
     canvasNodes.length > 0 &&
@@ -298,7 +295,7 @@ export const LibraryScreen = () => {
   );
 
   const handleDelete = async () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || activeScope !== "mine") return;
     const id = deleteTarget.id;
     setDeleteTarget(null);
     try {
@@ -327,6 +324,7 @@ export const LibraryScreen = () => {
         onSelect={setSelectedId}
         onRename={setRenameTarget}
         onDelete={setDeleteTarget}
+        onManageAccess={(graph) => setShareId(graph.id)}
         sort={sort}
         onSortChange={changeSort}
         isLoading={isLoading}
@@ -345,7 +343,7 @@ export const LibraryScreen = () => {
             items={list}
             onOpen={handleOpen}
             onRename={() => setRenameTarget(selectedMeta)}
-            onDelete={() => setDeleteTarget(selectedMeta)}
+            onDelete={activeScope === "mine" ? () => setDeleteTarget(selectedMeta) : undefined}
             onShare={selectedMeta.pilotRole === "owner" ? () => setShareId(selectedMeta.id) : undefined}
             onOpenBase={requestMergeBase}
             onSaveDescription={handleSaveDescription}
@@ -403,7 +401,7 @@ export const LibraryScreen = () => {
         <ConfirmDeleteModal
           nodeName={deleteTarget.name}
           title={`Удалить граф «${deleteTarget.name}»?`}
-          description="Сохранённый файл будет удалён с сервера. Это действие нельзя отменить."
+          description="Граф исчезнет из вашей библиотеки и из библиотеки всех участников. В интерфейсе восстановить его нельзя."
           confirmLabel="Удалить"
           onConfirm={handleDelete}
           onCancel={() => setDeleteTarget(null)}

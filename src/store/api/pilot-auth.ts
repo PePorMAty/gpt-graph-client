@@ -167,3 +167,13 @@ export type GraphMember = { id: string; name: string; email: string; role: Graph
 export async function listGraphMembers(graphId: string) {
   return (await authorizedCall<{ data: GraphMember[] }>(`graph-access/${encodeURIComponent(graphId)}`)).data;
 }
+
+export async function getMyGraphRole(graphId: string) {
+  return (await authorizedCall<{ role: GraphRole | null }>(`graph-access/${encodeURIComponent(graphId)}/me`)).role;
+}
+
+export const changeGraphMember = (graphId: string, userId: string, role: Exclude<GraphRole, "owner"> | null) =>
+  authorizedCall<void>(`graph-access/${encodeURIComponent(graphId)}/${encodeURIComponent(userId)}`, { role });
+
+export const revokeGraphSharing = (graphId: string) =>
+  authorizedCall<void>(`graph-access/${encodeURIComponent(graphId)}/revoke-all`, {});
