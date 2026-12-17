@@ -38,10 +38,11 @@ export type GeneratedChange = {
 type BasicChange =
   | { kind: "remove_nodes"; ids: string[] }
   | { kind: "move_nodes"; moves: Move[]; baseVersion?: number }
-  | { kind: "edit_card"; nodeId: string; fields: CardFields }
   | { kind: "remove_edge"; edgeId: string };
 
-export type LiveRequest = LiveNodeInput | BasicChange |
+type CardEdit = { kind: "edit_card"; nodeId: string; fields: CardFields };
+
+export type LiveRequest = LiveNodeInput | BasicChange | (CardEdit & { expectedFields: CardFields }) |
   { kind: "replace_step_alternatives"; anchorId: string; direction: BuildDirection; baseVersion: number;
     alternatives: { index: number; label: string; description: string; position: XYPosition }[] } |
   { kind: "fill_card"; nodeId: string; expectedLabel: string; card: ProductCard; cardKind?: string; label?: string } |
@@ -52,7 +53,7 @@ export type LiveRequest = LiveNodeInput | BasicChange |
   newNode?: LiveNodeInput;
 } & Connection);
 
-export type LiveEdit = BasicChange | GeneratedChange |
+export type LiveEdit = BasicChange | CardEdit | GeneratedChange |
   { kind: "fill_card"; nodeId: string; fields: Partial<CustomNode["data"]> } | {
   kind: "connect";
   addedNodes: CustomNode[];
@@ -61,4 +62,5 @@ export type LiveEdit = BasicChange | GeneratedChange |
 };
 
 export type LiveOperation = { version: number; history?: HistoryEntry | null } & ({ node: CustomNode } | { change: LiveEdit });
-export type SubmitLiveEdit = (request: LiveRequest) => Promise<boolean>;
+export type CardEditConflict = { currentFields: CardFields } | { removed: true };
+export type SubmitLiveEdit = (request: LiveRequest, onCardConflict?: (conflict: CardEditConflict) => void) => Promise<boolean>;

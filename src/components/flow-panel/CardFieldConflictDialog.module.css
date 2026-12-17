@@ -1,0 +1,69 @@
+.dialog {
+  width: min(660px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 20px;
+  border: 1px solid var(--c-border);
+  border-radius: 16px;
+  background: var(--c-surface);
+  color: var(--c-text);
+}
+
+.dialog::backdrop {
+  background: rgb(13 26 50 / 45%);
+}
+
+.dialog h2 {
+  margin: 0;
+  font-size: 19px;
+}
+
+.dialog p {
+  margin: 8px 0 16px;
+  overflow-wrap: anywhere;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+}
+
+.fields label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fields textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 8px;
+  border: 1px solid var(--c-border);
+  border-radius: 8px;
+  background: var(--c-surface);
+  color: inherit;
+  font: inherit;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.actions button {
+  padding: 8px 12px;
+  border: 1px solid var(--c-border);
+  border-radius: 8px;
+  background: var(--c-surface);
+  color: var(--c-text);
+  cursor: pointer;
+}
+
+.actions .primary {
+  border-color: var(--c-brand);
+  background: var(--c-brand);
+  color: white;
+}

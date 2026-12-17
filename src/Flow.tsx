@@ -50,6 +50,7 @@ import { whenProductIdsRestored } from "./store/graphExtras";
 import { checkIndustry, industryKey } from "./store/slices/industrySlice";
 import { checkLocalSources } from "./store/slices/localSourcesSlice";
 import { useAppSelector, useAppDispatch } from "./store/hooks";
+import { CardFieldConflictDialog, type CardFieldConflict } from "./components/flow-panel/CardFieldConflictDialog";
 import { FlowPanel } from "./components/flow-panel";
 import { PanelBuildView } from "./components/flow-panel/FlowPanel";
 import { getAutoStepSnapshot, subscribeAutoStep } from "./components/flow-panel/stepAutopilot";
@@ -1584,6 +1585,15 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     (node: Node) => node.id === selectedNodeId,
   );
   const displayedCard = useRef<{ id: string; label: string; description: string } | null>(null);
+  const cardDrafts = useRef<Partial<Record<keyof CardFields, { base: string; text: string }>>>({});
+  const [cardConflicts, setCardConflicts] = useState<CardFieldConflict[]>([]);
+  const [cardDraftResetKey, setCardDraftResetKey] = useState(0);
+  const showCardConflict = useCallback((conflict: CardFieldConflict) => {
+    setCardConflicts((current) => [
+      ...current.filter(({ nodeId, field }) => nodeId !== conflict.nodeId || field !== conflict.field),
+      conflict,
+    ]);
+  }, []);
   // Узел, у которого автопилот чата строит шаг без окна (stepAutopilot.ts).
   const autoNode = autoRun?.headless
     ? data.nodes?.find((node: Node) => node.id === autoRun.nodeId)
@@ -1596,6 +1606,14 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       return;
     }
     if (!selectedNode && submitLiveEdit) {
+      const previous = displayedCard.current;
+      if (previous?.id === selectedNodeId) {
+        for (const [field, draft] of Object.entries(cardDrafts.current)) {
+          if (draft.text !== draft.base) showCardConflict({
+            nodeId: selectedNodeId, nodeName: previous.label, field: field as keyof CardFields, draft: draft.text,
+          });
+        }
+      }
       displayedCard.current = null;
       setIsPanelOpen(false);
       resetSelectionAfterClose();
@@ -1607,6 +1625,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       const description = nodeData?.description || "";
       const previous = displayedCard.current;
       displayedCard.current = { id: selectedNodeId, label, description };
+      if (previous?.id !== selectedNodeId) cardDrafts.current = {};
       if (submitLiveEdit && previous?.id === selectedNodeId) {
         if (previous.label !== label) {
           setTempNodeLabel((current) => current === previous.label ? label : current);
@@ -1653,7 +1672,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         );
       }
     }
-  }, [selectedNodeId, isPanelOpen, selectedNode, submitLiveEdit, resetSelectionAfterClose, dispatch]);
+  }, [selectedNodeId, isPanelOpen, selectedNode, submitLiveEdit, resetSelectionAfterClose, dispatch, showCardConflict]);
 
   // saveChanges объявлен ниже (ему нужны temp-поля), а клик по узлу — здесь:
   // держим ссылку на актуальную версию, чтобы не тасовать порядок хуков.
@@ -1846,6 +1865,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     setInsertTrState(null);
     const graph = store.getState().graph;
     if (graph.recoveredLoadSeq === loadSeq && graph.data.nodes.some(({ id }) => id === selectedNodeId)) return;
+    if (graph.recoveredLoadSeq !== loadSeq) setCardConflicts([]);
     setIsPanelOpen(false);
     setSelectedNodeId(null);
     setTempNodeLabel("");
@@ -2283,37 +2303,68 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   }, []);
 
   const pendingCardFields = useRef(new Map<string, Partial<Record<keyof CardFields, { value: string; write: symbol }>>>());
-  const commitCardFields = useCallback((nodeId: string, fields: CardFields) => {
+  const commitCardFields = useCallback((nodeId: string, fields: CardFields, expected: CardFields = {}) => {
     if (readOnly) return;
-    const checkName = () => {
-      if (fields.label !== undefined && nodesRef.current.find((node) => node.id === nodeId)?.type === "product") {
-        checkDuplicateProduct(nodeId, fields.label);
-      }
+    const node = store.getState().graph.data.nodes.find(({ id }) => id === nodeId);
+    const checkName = (label: string) => {
+      if (node?.type === "product") checkDuplicateProduct(nodeId, label);
     };
     if (!submitLiveEdit) {
       dispatch(updateNodeData({ nodeId, data: fields }));
-      checkName();
+      if (fields.label !== undefined) checkName(fields.label);
       return;
     }
 
+    const canvas = store.getState().graph.loadSeq;
     const pending = pendingCardFields.current.get(nodeId) ?? {};
-    const entries = (Object.entries(fields) as [keyof CardFields, string][]).filter(([field, value]) => pending[field]?.value !== value);
-    if (!entries.length) return;
-    const sending = Object.fromEntries(entries) as CardFields;
-    const write = Symbol();
-    for (const [field, value] of entries) pending[field] = { value, write };
-    pendingCardFields.current.set(nodeId, pending);
-    void submitLiveEdit({ kind: "edit_card", nodeId, fields: sending }).then((accepted) => {
-      const current = pendingCardFields.current.get(nodeId);
-      for (const [field] of entries) {
-        if (current?.[field]?.write === write) delete current[field];
-      }
-      if (current && !Object.keys(current).length) pendingCardFields.current.delete(nodeId);
-      if (!accepted) return;
-      if (sending.label !== undefined) checkName();
-      showSavedNotification();
-    });
-  }, [checkDuplicateProduct, dispatch, readOnly, showSavedNotification, submitLiveEdit]);
+    for (const [field, value] of Object.entries(fields) as [keyof CardFields, string][]) {
+      const prior = pending[field];
+      if (prior?.value === value) continue;
+      const base = expected[field] ?? prior?.value ?? cardDrafts.current[field]?.base ?? String(node?.data[field] ?? "");
+      const write = Symbol();
+      pending[field] = { value, write };
+      pendingCardFields.current.set(nodeId, pending);
+      const request = { kind: "edit_card" as const, nodeId, fields: { [field]: value }, expectedFields: { [field]: base } };
+      void submitLiveEdit(request, (conflict) => {
+        if (store.getState().graph.loadSeq !== canvas) return;
+        showCardConflict({
+          nodeId, nodeName: String(node?.data.label ?? nodeId), field, draft: value,
+          current: "currentFields" in conflict ? conflict.currentFields[field] : undefined,
+        });
+      }).then((accepted) => {
+        const current = pendingCardFields.current.get(nodeId);
+        if (current?.[field]?.write === write) {
+          delete current[field];
+          if (!Object.keys(current).length) pendingCardFields.current.delete(nodeId);
+          if (accepted && displayedCard.current?.id === nodeId) {
+            const draft = cardDrafts.current[field];
+            if (draft?.text === value) delete cardDrafts.current[field];
+            else if (draft) draft.base = value;
+          }
+        }
+        if (!accepted) return;
+        if (field === "label") checkName(value);
+        showSavedNotification();
+      });
+    }
+  }, [checkDuplicateProduct, dispatch, readOnly, showCardConflict, showSavedNotification, store, submitLiveEdit]);
+
+  const cardConflict = cardConflicts[0];
+  const finishCardConflict = (keep: boolean) => {
+    if (!cardConflict) return;
+    const { nodeId, field, draft, current } = cardConflict;
+    setCardConflicts((conflicts) => conflicts.slice(1));
+    if (keep && current !== undefined) {
+      commitCardFields(nodeId, { [field]: draft }, { [field]: current });
+    } else if (selectedNodeId === nodeId) {
+      const node = store.getState().graph.data.nodes.find(({ id }) => id === nodeId);
+      const value = String(node?.data[field] ?? "");
+      delete cardDrafts.current[field];
+      if (field === "label") setTempNodeLabel(value);
+      if (field === "description") setTempNodeDescription(value);
+      setCardDraftResetKey((key) => key + 1);
+    }
+  };
 
   const saveChanges = useCallback(() => {
     if (!selectedNodeId || readOnly) return false;
@@ -2569,28 +2620,34 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   // Обработчик изменения имени узла
   const handleNodeNameChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-      setTempNodeLabel(event.target.value);
+      const text = event.target.value;
+      if (text === initialLabel) delete cardDrafts.current.label;
+      else cardDrafts.current.label = { text, base: cardDrafts.current.label?.base ?? initialLabel };
+      setTempNodeLabel(text);
     },
-    [],
+    [initialLabel],
   );
 
   // Обработчик изменения описания узла
   const handleNodeDescriptionChange = useCallback(
     (event: React.ChangeEvent<HTMLTextAreaElement>) => {
-      setTempNodeDescription(event.target.value);
+      const text = event.target.value;
+      if (text === initialDescription) delete cardDrafts.current.description;
+      else cardDrafts.current.description = { text, base: cardDrafts.current.description?.base ?? initialDescription };
+      setTempNodeDescription(text);
     },
-    [],
+    [initialDescription],
   );
 
   // Коммит markdown-описания (alt-нода): MarkdownEditor отдаёт готовую строку —
   // сразу пишем в node.data.description (минуя blur-путь textarea).
   const handleCommitDescription = useCallback(
-    (text: string) => {
+    (text: string, previousValue: string) => {
       setTempNodeDescription(text);
       if (!selectedNodeId) return;
       const pending = submitLiveEdit ? pendingCardFields.current.get(selectedNodeId)?.description?.value : undefined;
       if (text !== (pending ?? initialDescription)) {
-        commitCardFields(selectedNodeId, { description: text });
+        commitCardFields(selectedNodeId, { description: text }, { description: previousValue });
         if (!submitLiveEdit) {
           setInitialDescription(text);
           showSavedNotification();
@@ -2602,9 +2659,9 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
 
   // Коммит обобщённого описания преобразования → node.data.aggregatedDescription.
   const handleCommitAggregatedDescription = useCallback(
-    (text: string) => {
+    (text: string, previousValue: string) => {
       if (!selectedNodeId) return;
-      commitCardFields(selectedNodeId, { aggregatedDescription: text });
+      commitCardFields(selectedNodeId, { aggregatedDescription: text }, { aggregatedDescription: previousValue });
       if (!submitLiveEdit) showSavedNotification();
     },
     [selectedNodeId, commitCardFields, showSavedNotification, submitLiveEdit],
@@ -4299,7 +4356,17 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
           />
         </div>
       )}
+      {active && cardConflict && <CardFieldConflictDialog
+        conflict={cardConflict}
+        onAccept={() => finishCardConflict(false)}
+        onKeep={!readOnly ? () => finishCardConflict(true) : undefined}
+      />}
       <FlowPanel
+        cardDraftResetKey={cardDraftResetKey}
+        onMarkdownDraftChange={(field, text, base) => {
+          if (text === base) delete cardDrafts.current[field];
+          else cardDrafts.current[field] = { base, text };
+        }}
         onClose={closePanel}
         isOpen={active && isPanelOpen}
         value={tempNodeLabel}

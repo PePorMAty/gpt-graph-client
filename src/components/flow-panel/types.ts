@@ -204,6 +204,8 @@ export interface FlowPanelProps {
     event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
   ) => void;
   descriptionValue: string;
+  cardDraftResetKey?: number;
+  onMarkdownDraftChange?: (field: "description" | "aggregatedDescription", text: string, previousValue: string) => void;
   onChangeDescription: (event: React.ChangeEvent<HTMLTextAreaElement>) => void;
   onFieldBlur?: () => void; // Сохранение при потере фокуса поля имени/описания
 
@@ -229,9 +231,9 @@ export interface FlowPanelProps {
   /** Обобщённое описание преобразования (markdown) — для тумблера в карточке. */
   aggregatedDescription?: string;
   /** Коммит markdown-описания (alt): пишет строку в node.data.description. */
-  onCommitDescription?: (text: string) => void;
+  onCommitDescription?: (text: string, previousValue: string) => void;
   /** Коммит обобщённого описания преобразования → node.data.aggregatedDescription. */
-  onCommitAggregatedDescription?: (text: string) => void;
+  onCommitAggregatedDescription?: (text: string, previousValue: string) => void;
 
   nodeId?: string | null;
   nodeType?: string;

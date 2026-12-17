@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { shallowEqual, useStore } from "react-redux";
 import axios from "axios";
-import type { BuildActivity, LiveOperation, LiveParticipant, LiveRequest, ReportBuildActivity, SubmitLiveEdit } from "../store/liveGraphOperations";
+import type { BuildActivity, LiveOperation, LiveParticipant, ReportBuildActivity, SubmitLiveEdit } from "../store/liveGraphOperations";
 import type { Action } from "@reduxjs/toolkit";
 import { receiveHistory } from "../store/slices/historySlice";
 import type { SavedGraphMeta } from "../store/types";
@@ -343,7 +343,7 @@ export function useLiveGraph(graphId: string | null, revision: number) {
     };
   }, [apply, cursors, dispatch, graphId, isCurrent, loadSeq, revision, store]);
 
-  const submit: SubmitLiveEdit = useCallback((input: LiveRequest) => {
+  const submit: SubmitLiveEdit = useCallback<SubmitLiveEdit>((input, onCardConflict) => {
     const operation = "kind" in input ? { ...input, id: crypto.randomUUID() } : input;
     const queued = pendingWrite.current.then(async () => {
       if (!graphId || !isCurrent()) return false;
@@ -372,7 +372,18 @@ export function useLiveGraph(graphId: string | null, revision: number) {
         return applied && isCurrent();
       } catch (error) {
         if (isCurrent()) {
-          const detail = axios.isAxiosError(error) ? error.response?.data?.error : undefined;
+          const response = axios.isAxiosError(error) ? error.response : undefined;
+          if ("kind" in input && input.kind === "edit_card" && onCardConflict && response?.status === 409) {
+            if (response.data?.code === "card_conflict") {
+              onCardConflict({ currentFields: response.data.currentFields });
+              return false;
+            }
+            if (response.data?.code === "card_removed") {
+              onCardConflict({ removed: true });
+              return false;
+            }
+          }
+          const detail = response?.data?.error;
           showToast("error", typeof detail === "string" ? detail : "Сервер не подтвердил правку. Проверьте полотно после восстановления связи.");
         }
         return false;

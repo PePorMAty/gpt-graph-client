@@ -93,6 +93,8 @@ export const NodeCard: FC<NodeCardProps> = ({
   value,
   onChangeValue,
   descriptionValue,
+  cardDraftResetKey,
+  onMarkdownDraftChange,
   onChangeDescription,
   onFieldBlur,
 
@@ -215,14 +217,14 @@ export const NodeCard: FC<NodeCardProps> = ({
       // кнопку построения далеко вверх.
       list.push({ id: "sources", label: "Источники" });
     }
-    else if (hasAggregatedDesc)
+    else if (hasAggregatedDesc || tab === "routes")
       list.push({ id: "routes", label: "Технологические маршруты" });
     if (kind === "transformation") {
       list.push({ id: "balance", label: "Материальный баланс" });
       if (isProcessFactsEnabled()) list.push({ id: "facts", label: "Подтверждения" });
     }
     return list;
-  }, [kind, isProduct, hasAggregatedDesc]);
+  }, [kind, isProduct, hasAggregatedDesc, tab]);
 
   // Выбранная вкладка могла исчезнуть (сменился узел, обобщение не пришло).
   const activeTab = tabs.some((t) => t.id === tab) ? tab : "brief";
@@ -424,6 +426,9 @@ export const NodeCard: FC<NodeCardProps> = ({
                 {isAltNode ? (
                   /* Описание альтернативы — markdown. */
                   <MarkdownEditor
+                    key={`${nodeId}-${cardDraftResetKey}`}
+                    preserveDraft
+                    onDraftChange={(text, base) => onMarkdownDraftChange?.("description", text, base)}
                     value={descriptionValue}
                     onChange={readOnly ? undefined : onCommitDescription}
                     placeholder="Введите описание (Markdown)"
@@ -625,6 +630,9 @@ export const NodeCard: FC<NodeCardProps> = ({
           {/* ── Технологические маршруты (обобщение шага) ── */}
           {activeTab === "routes" && (
             <MarkdownEditor
+              key={`${nodeId}-${cardDraftResetKey}`}
+              preserveDraft
+              onDraftChange={(text, base) => onMarkdownDraftChange?.("aggregatedDescription", text, base)}
               value={aggregatedDescription ?? ""}
               previewValue={aggregatedPreview}
               onChange={readOnly ? undefined : onCommitAggregatedDescription}
