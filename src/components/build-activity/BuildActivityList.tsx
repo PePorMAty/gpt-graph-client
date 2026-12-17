@@ -18,14 +18,15 @@ const STAGES: Record<BuildStage, string> = {
 export function BuildActivityList({ tasks }: { tasks: BuildActivity[] }) {
   const nodes = useAppSelector((state) => state.graph.data.nodes);
   const focusNode = useFocusNode();
-  const names = useMemo(() => new Map(nodes.map(({ id, data }) => [id, String(data.label || id)])), [nodes]);
+  const names = useMemo(() => new Map(nodes.map(({ id, data }) => [id, String(data.label || "Узел без названия")])), [nodes]);
 
   return (
     <ul className={styles.list} aria-label="Запросы на графе" aria-live="polite">
       {tasks.map(({ taskId, nodeId, actorName, kind, direction, relatedNodeIds, stage }) => {
         const anchor = names.get(nodeId);
+        if (!anchor) return null;
         const related = (relatedNodeIds ?? []).map((id) => names.get(id)).filter(Boolean);
-        const product = anchor ? `«${anchor}»` : nodeId;
+        const product = `«${anchor}»`;
         const others = related.map((name) => `«${name}»`).join(", ");
         const path = kind === "transformation" && others
           ? (direction === "up" ? `${others} → ${product}` : `${product} → ${others}`)
@@ -35,9 +36,7 @@ export function BuildActivityList({ tasks }: { tasks: BuildActivity[] }) {
         const title = `${actorName} · ${subject} · ${status}`;
         return (
           <li key={taskId} className={styles.item} title={title}>
-            <strong>{actorName}</strong> · {anchor
-              ? <button className={styles.node} type="button" onClick={() => focusNode(nodeId)}>{subject}</button>
-              : subject} · {status}
+            <strong>{actorName}</strong> · <button className={styles.node} type="button" onClick={() => focusNode(nodeId)}>{subject}</button> · {status}
           </li>
         );
       })}

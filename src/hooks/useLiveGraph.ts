@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useStore } from "react-redux";
+import { shallowEqual, useStore } from "react-redux";
 import axios from "axios";
 import type { BuildActivity, LiveOperation, LiveRequest, ReportBuildActivity, SubmitLiveEdit } from "../store/liveGraphOperations";
 import type { RootState } from "../store/store";
@@ -27,6 +27,12 @@ export function useLiveGraph(graphId: string | null, revision: number) {
   const pendingWrite = useRef<Promise<unknown>>(Promise.resolve());
   const pendingActivity = useRef<Promise<unknown>>(Promise.resolve());
   const [activity, setActivity] = useState<{ graphId: string; tasks: BuildActivity[] } | null>(null);
+  const tasks = useAppSelector((state) => {
+    if (!graphId || activity?.graphId !== graphId || !activity.tasks.length) return [];
+    const ids = new Set(state.graph.data.nodes.map(({ id }) => id));
+    return activity.tasks.filter(({ nodeId, relatedNodeIds }) => ids.has(nodeId) &&
+      (relatedNodeIds ?? []).every((id) => ids.has(id)));
+  }, shallowEqual);
 
   const apply = useCallback((operations: LiveOperation[]) => {
     const { graph: { data, loadSeq: currentLoad }, savedGraphs } = store.getState();
@@ -235,6 +241,6 @@ export function useLiveGraph(graphId: string | null, revision: number) {
     status: graphId ? status : undefined,
     submit: graphId ? submit : undefined,
     report: graphId ? report : undefined,
-    tasks: graphId && activity?.graphId === graphId ? activity.tasks : [],
+    tasks,
   };
 }

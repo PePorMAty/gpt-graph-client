@@ -1,5 +1,7 @@
 // components/Flow.tsx
 import { useCallback, useRef, useState, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useStore } from "react-redux";
+import type { RootState } from "./store/store";
 import {
   Background,
   ReactFlow,
@@ -20,7 +22,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 
-import {
+import graphReducer, {
   updateNodeData,
   onNodesChange,
   onEdgesChange,
@@ -238,6 +240,7 @@ function layoutShape(nodes: { id: string }[], edges: Edge[]): string {
 export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = false, viewerGraph = false, active = true, submitLiveEdit, reportBuildActivity }: FlowProps = {}) => {
   const [livePositions, setLivePositions] = useState<ReadonlyMap<string, XYPosition>>(() => new Map());
   const dispatch = useAppDispatch();
+  const store = useStore<RootState>();
   const { begin: beginGraphBuild, announce: reportGraphBuild, clear: clearGraphBuild, publish: publishGraphBuild } =
     useGraphBuild(submitLiveEdit, reportBuildActivity);
   const {
@@ -316,22 +319,33 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   /** Места продуктов, только что добавленных из чата (см. chatEditRef.add). */
   const chatPlacedRef = useRef<{ x: number; y: number }[]>([]);
   const handleRelayout = useCallback(async (signal?: AbortSignal) => {
-    if (signal?.aborted || !data.nodes.length) return false;
+    const snapshot = store.getState();
+    const before = snapshot.graph.data;
+    if (signal?.aborted || !before.nodes.length) return false;
     setIsApplyingLayout(true);
     try {
-      const before = { nodes: data.nodes, edges: data.edges };
+      const { openedGraphId, openedGraphVersion } = snapshot.savedGraphs;
       // Одинаковые преобразования — один узел (collapseDuplicateTransformations).
       // Шаги новые дублей не плодят, а графы, построенные раньше, приводятся
       // к этому здесь.
-      const same = collapseDuplicateTransformations(data.nodes, data.edges);
+      const same = submitLiveEdit ? null : collapseDuplicateTransformations(before.nodes, before.edges);
       const { layoutForMergeTab } = await import("./hooks/useMergeGraph");
-      const laid = await layoutForMergeTab(same.nodes, same.edges);
-      if (signal?.aborted) return false;
+      const laid = await layoutForMergeTab(same?.nodes ?? before.nodes, same?.edges ?? before.edges);
+      const current = store.getState();
+      if (signal?.aborted || current.graph.loadSeq !== snapshot.graph.loadSeq ||
+          current.savedGraphs.openedGraphId !== openedGraphId) return false;
+      if (submitLiveEdit) {
+        if (openedGraphVersion == null) return false;
+        const moves = laid.nodes.map(({ id, position }) => ({ id, position }));
+        const applied = await submitLiveEdit({ kind: "move_nodes", moves, baseVersion: openedGraphVersion });
+        if (applied) requestAnimationFrame(() => fitView({ padding: 0.2, duration: 500 }));
+        return applied;
+      }
       dispatch(setGraphData({ nodes: laid.nodes, edges: laid.edges }));
       // «Верни как было» (чат, 20.11): граф до раскладки и подпись того, что
       // она дала, — отличить «после раскладки ничего не меняли».
       layoutBackupRef.current = { ...before, laid: layoutShape(laid.nodes, laid.edges) };
-      if (same.collapsed.length) {
+      if (same?.collapsed.length) {
         const names = [...new Set(same.collapsed)];
         const details =
           names.length > 3
@@ -358,7 +372,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     } finally {
       setIsApplyingLayout(false);
     }
-  }, [data.nodes, data.edges, dispatch, fitView]);
+  }, [dispatch, fitView, store, submitLiveEdit]);
 
   // Режим «только продукты»: преобразования/альтернативы скрыты, продукты
   // склеены напрямую. Чистая проекция для рендера — store не мутируется,
@@ -3172,9 +3186,41 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     [dispatch, sourcesPool],
   );
 
+  const alternativeWrites = useRef(new Map<string, Promise<boolean>>());
+  const syncStepAlternatives = useCallback((nodeId: string, direction: BuildDirection,
+    alternatives: Parameters<typeof createStepAlternativeNodes>[0]["alternatives"]) => {
+    if (readOnly) return;
+    const action = alternatives.length ? createStepAlternativeNodes({ nodeId, direction, alternatives })
+      : removeStepAlternativeNodes({ nodeId, direction });
+    if (!submitLiveEdit) { dispatch(action); return; }
+    const key = sourcesKey(nodeId, direction);
+    const opened = store.getState();
+    const prefix = `step::${nodeId}::${direction}::alt::`;
+    const write = (alternativeWrites.current.get(key) ?? Promise.resolve()).then(async () => {
+      const current = store.getState();
+      const version = current.savedGraphs.openedGraphVersion;
+      if (current.graph.loadSeq !== opened.graph.loadSeq || current.savedGraphs.openedGraphId !== opened.savedGraphs.openedGraphId ||
+          version == null || !current.graph.data.nodes.some(({ id }) => id === nodeId)) return false;
+      const next = graphReducer(current.graph, action);
+      const list = (nodes: CustomNode[]) => nodes.filter(({ id }) => id.startsWith(prefix)).map(({ id, data, position }) => ({
+        index: Number(id.slice(prefix.length)), label: String(data.label ?? ""), description: String(data.description ?? ""), position,
+      }));
+      const updated = list(next.data.nodes);
+      if (JSON.stringify(updated) === JSON.stringify(list(current.graph.data.nodes))) return true;
+      return submitLiveEdit({ kind: "replace_step_alternatives", anchorId: nodeId, direction, baseVersion: version, alternatives: updated });
+    }).catch(() => {
+      showToast("error", "Не удалось обновить альтернативы общего графа.");
+      return false;
+    });
+    alternativeWrites.current.set(key, write);
+    void write.finally(() => {
+      if (alternativeWrites.current.get(key) === write) alternativeWrites.current.delete(key);
+    });
+  }, [dispatch, readOnly, store, submitLiveEdit]);
+
   const handleBuildStep = useCallback(
     (direction: BuildDirection, nodeId: string | null, node: Node | undefined, signal?: AbortSignal) =>
-    (
+    async (
       customText?: string,
       customSystemPrompt?: string,
       provider?: string,
@@ -3202,6 +3248,11 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       const poolSources =
         sourcesPool[poolKey(productName, direction)]?.sources ?? [];
 
+      const canvas = store.getState().graph.loadSeq;
+      await alternativeWrites.current.get(sliceKey);
+      const current = store.getState();
+      if (signal?.aborted || canvas !== current.graph.loadSeq || current.sources.byNodeId[sliceKey]?.stepBuildStatus === "loading" ||
+          !current.graph.data.nodes.some(({ id }) => id === nodeId)) return;
       const run = beginGraphBuild(sKey, nodeId, "step", "building", direction);
       void dispatch(
         buildStep({
@@ -3226,6 +3277,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       ensureStepSession,
       beginGraphBuild,
       reportGraphBuild,
+      store,
     ],
   );
 
@@ -3240,7 +3292,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       if (!nodeId) return;
       clearGraphBuild(stepSessionKey(nodeId, direction));
       dispatch(clearStepState({ nodeId: nodeId, direction }));
-      dispatch(removeStepAlternativeNodes({ nodeId: nodeId, direction }));
+      syncStepAlternatives(nodeId, direction, []);
       altTextSeen.current.delete(sourcesKey(nodeId, direction));
       // «Начать заново» — значит и найденные источники шага забыть. Раньше они
       // оставались, мастер стоял на том же экране с тем же списком, и кнопка
@@ -3249,7 +3301,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       const productName = String(node?.data?.label ?? "").trim();
       if (productName) dispatch(clearSourcesPool({ productName, direction }));
     },
-    [clearGraphBuild, dispatch],
+    [clearGraphBuild, dispatch, syncStepAlternatives],
   );
 
   // ─── Create / remove step alternative nodes when aggregate text changes ───
@@ -3283,24 +3335,14 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       // Схлопываем дубли вариантов: модель иногда возвращает 2 одинаковых по
       // сути альтернативы (тот же набор прекурсоров/продуктов) — оставляем одну.
       const alts = dedupeAlternatives(parseAlternatives(text));
-      if (alts.length > 1) {
-        dispatch(
-          createStepAlternativeNodes({
-            nodeId: nodeId,
-            direction,
-            alternatives: alts.slice(1),
-          }),
-        );
-      } else {
-        dispatch(removeStepAlternativeNodes({ nodeId: nodeId, direction }));
-      }
+      syncStepAlternatives(nodeId, direction, alts.slice(1));
     }
     }
   }, [
     selectedNodeId,
     autoNodeId,
     sourcesByNodeId,
-    dispatch,
+    syncStepAlternatives,
   ]);
 
   // ─── Build DirectionTabProps for each direction ───

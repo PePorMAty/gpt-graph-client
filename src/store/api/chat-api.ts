@@ -171,6 +171,7 @@ export interface ChatRequest {
   message: string;
   history: { role: "user" | "assistant"; content: string }[];
   graph: ChatGraphSlice;
+  graphId?: string;
   provider?: string;
   model?: string;
   proposals?: ChatProposal["kind"][];

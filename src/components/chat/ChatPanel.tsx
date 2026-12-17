@@ -439,6 +439,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
                 message: ask.content,
                 history,
                 graph,
+                ...(graphId && { graphId }),
                 proposals: runMode === "auto" ? CHAT_PROPOSAL_KINDS : [],
                 mode: runMode,
                 ...(ask.auto ? { continuation: true, originalTask: message } : {}),
@@ -580,7 +581,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
         setBusy(false);
       }
     },
-    [graphName, mode, store, config.provider, chatModel],
+    [graphId, graphName, mode, store, config.provider, chatModel],
   );
 
   const closeProposal = (msgId: string, index: number) =>

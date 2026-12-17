@@ -312,6 +312,10 @@ function acceptStepInto(state: InitialGraphStateI, payload: AcceptStepPayload) {
     state.acceptedStepAlternatives[accKey] = arr;
     // Запоминаем ключ в записи шага: undo вернёт альтернативу на полотно.
     stepRecord.altAcceptKey = altAcceptKey;
+    if (operationNamespace) {
+      const transformation = state.data.nodes.find(({ id }) => id === stepRecord.transformationNodeId);
+      if (transformation) transformation.data.acceptedAlternativeKey = altAcceptKey;
+    }
 
     const altPrefix = `step::${session.rootNodeId}::${session.direction}::alt::`;
     const matched = state.data.nodes.filter(
@@ -1538,6 +1542,11 @@ const gptSlice = createSlice({
       const acceptedSet = new Set(
         state.acceptedStepAlternatives[acceptedKey] ?? [],
       );
+      for (const { data } of state.data.nodes) {
+        if (data.chainRootNodeId === nodeId && data.chainDirection === direction && data.acceptedAlternativeKey) {
+          acceptedSet.add(data.acceptedAlternativeKey);
+        }
+      }
 
       // Сохраняем позиции уже существующих alt-нод (пользователь мог их перетащить).
       // При пересоздании по тому же altNodeId переиспользуем сохранённые координаты.

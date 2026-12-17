@@ -35,11 +35,13 @@ export type GeneratedChange = {
 
 type BasicChange =
   | { kind: "remove_nodes"; ids: string[] }
-  | { kind: "move_nodes"; moves: Move[] }
+  | { kind: "move_nodes"; moves: Move[]; baseVersion?: number }
   | { kind: "edit_card"; nodeId: string; fields: CardFields }
   | { kind: "remove_edge"; edgeId: string };
 
 export type LiveRequest = LiveNodeInput | BasicChange |
+  { kind: "replace_step_alternatives"; anchorId: string; direction: BuildDirection; baseVersion: number;
+    alternatives: { index: number; label: string; description: string; position: XYPosition }[] } |
   { kind: "fill_card"; nodeId: string; expectedLabel: string; card: ProductCard; cardKind?: string; label?: string } |
   (GeneratedChange & { baseVersion: number; anchorId: string }) | ({
   kind: "connect";

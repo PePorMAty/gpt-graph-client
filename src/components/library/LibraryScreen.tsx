@@ -87,7 +87,7 @@ export const LibraryScreen = () => {
   const mergeResolve = useRef<((ok: boolean) => void) | null>(null);
   const selectedGraph = selectedRevision === revision ? cachedGraph : null;
   const list = listRevision === revision ? savedList : [];
-  const mine = list.filter((graph) => graph.pilotRole === "owner");
+  const mine = list.filter((graph) => graph.pilotRole === "owner" && !graph.shared);
   const shared = list.filter((graph) => graph.shared || graph.pilotRole === "editor" || graph.pilotRole === "viewer");
   const activeScope = scope ?? (mine.length || !shared.length ? "mine" : "shared");
   const visibleList = activeScope === "mine" ? mine : shared;
@@ -318,7 +318,7 @@ export const LibraryScreen = () => {
         onScopeChange={(next) => {
           setScope(next);
           setSelectedId(null);
-          if (next === "shared") void dispatch(fetchSavedGraphsThunk());
+          void dispatch(fetchSavedGraphsThunk());
         }}
         selectedId={selectedId}
         onSelect={setSelectedId}
