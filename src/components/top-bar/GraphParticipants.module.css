@@ -1,0 +1,108 @@
+.wrap {
+  position: relative;
+  flex: none;
+}
+
+.trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 34px;
+  padding: 3px 8px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-pill);
+  background: var(--c-surface);
+  color: var(--c-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.trigger:hover, .trigger[aria-expanded="true"] {
+  background: var(--c-surface-hover);
+}
+
+.trigger:focus-visible {
+  outline: 2px solid var(--c-brand);
+  outline-offset: 2px;
+}
+
+.stack {
+  display: flex;
+  align-items: center;
+}
+
+.avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.stack .avatar {
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--c-surface);
+}
+
+.stack .avatar + .avatar { margin-left: -6px; }
+.owner { color: var(--c-brand-ink); background: var(--c-brand-soft); }
+.editor { color: var(--c-text); background: var(--c-product-soft); }
+.viewer { color: var(--c-text-soft); background: var(--c-surface-active); }
+
+.count {
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.panel {
+  position: absolute;
+  top: calc(100% + var(--s-2));
+  right: 0;
+  z-index: var(--z-dropdown);
+  width: min(250px, 85vw);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  background: var(--c-surface);
+  box-shadow: var(--sh-md);
+}
+
+.title {
+  margin: 0;
+  padding: var(--s-3);
+  border-bottom: 1px solid var(--c-border-soft);
+  font-size: var(--fs-base);
+  font-weight: var(--fw-semibold);
+}
+
+.list {
+  max-height: min(260px, 48dvh);
+  overflow: auto;
+  margin: 0;
+  padding: var(--s-2);
+  list-style: none;
+}
+
+.person {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2);
+}
+
+.details {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.name { font-size: var(--fs-base); }
+.role, .name span { color: var(--c-text-muted); font-weight: normal; font-size: var(--fs-sm); }
+
+@media (max-width: 960px) {
+  .stack .avatar + .avatar { display: none; }
+}

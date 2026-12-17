@@ -5,6 +5,8 @@ import { GraphSearchBox } from "./GraphSearchBox";
 import { ExportMenu } from "./ExportMenu";
 import { HelpMenu } from "./HelpMenu";
 import { NotificationsMenu } from "./NotificationsMenu";
+import { GraphParticipants } from "./GraphParticipants";
+import type { LiveParticipant } from "../../store/liveGraphOperations";
 import styles from "./TopBar.module.css";
 
 interface TopBarProps {
@@ -14,6 +16,8 @@ interface TopBarProps {
   account?: string;
   onAccount?: () => void;
   showLibrary: boolean;
+  participants?: LiveParticipant[];
+  currentUserId?: string;
 }
 
 const TABS = [
@@ -29,7 +33,7 @@ const TABS = [
  * искать там нечего, а выгрузить можно любой граф из списка — своей кнопкой
  * в его карточке.
  */
-export const TopBar = ({ onShare, onManageAccess, account, onAccount, showLibrary }: TopBarProps) => {
+export const TopBar = ({ onShare, onManageAccess, account, onAccount, showLibrary, participants, currentUserId }: TopBarProps) => {
   const { pathname } = useLocation();
   const onCanvas = pathname === "/";
 
@@ -70,6 +74,7 @@ export const TopBar = ({ onShare, onManageAccess, account, onAccount, showLibrar
       {onCanvas && onManageAccess && (
         <button type="button" className={styles.account} onClick={onManageAccess}>Доступ к графу</button>
       )}
+      {onCanvas && !!participants?.length && <GraphParticipants participants={participants} currentUserId={currentUserId} />}
       <HelpMenu />
       <NotificationsMenu />
       {account && <button type="button" className={styles.account} onClick={onAccount}>{account}</button>}

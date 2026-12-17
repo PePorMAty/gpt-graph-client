@@ -158,6 +158,7 @@ function Workspace() {
     <div className={`${styles.shell}${showBuildActivity ? ` ${styles.withBuildActivity}` : ""}`}>
       <TopBar onShare={hasSavedGraph ? undefined : () => setShareOpen(true)}
         onManageAccess={canManageGraph ? () => setAccessGraphId(openedGraphId) : undefined}
+        participants={live.participants} currentUserId={auth.user?.id}
         showLibrary={Boolean(auth.user)}
         account={canSignIn ? (auth.user?.name ?? "Войти") : undefined} onAccount={() => setAccountOpen(true)} />
 

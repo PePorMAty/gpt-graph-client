@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { shallowEqual, useStore } from "react-redux";
 import axios from "axios";
-import type { BuildActivity, LiveOperation, LiveRequest, ReportBuildActivity, SubmitLiveEdit } from "../store/liveGraphOperations";
+import type { BuildActivity, LiveOperation, LiveParticipant, LiveRequest, ReportBuildActivity, SubmitLiveEdit } from "../store/liveGraphOperations";
 import type { RootState } from "../store/store";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { getPilotSession, refreshPilotSession } from "../store/api/pilot-auth";
@@ -17,7 +17,7 @@ import { showToast } from "../components/toast/toastStore";
 export type LiveGraphStatus = "connecting" | "ready" | "offline" | "snapshot";
 
 type StreamMessage = { type: "ready" | "snapshot" | "balances-changed" } | { type: "operations"; operations: LiveOperation[] }
-  | { type: "build-activity"; tasks: BuildActivity[] };
+  | { type: "build-activity"; tasks: BuildActivity[] } | { type: "presence"; participants: LiveParticipant[] };
 
 export function useLiveGraph(graphId: string | null, revision: number) {
   const store = useStore<RootState>();
@@ -27,6 +27,9 @@ export function useLiveGraph(graphId: string | null, revision: number) {
   const pendingWrite = useRef<Promise<unknown>>(Promise.resolve());
   const pendingActivity = useRef<Promise<unknown>>(Promise.resolve());
   const [activity, setActivity] = useState<{ graphId: string; tasks: BuildActivity[] } | null>(null);
+  const [presence, setPresence] = useState<{
+    graphId: string; loadSeq: number; revision: number; participants: LiveParticipant[];
+  } | null>(null);
   const tasks = useAppSelector((state) => {
     if (!graphId || activity?.graphId !== graphId || !activity.tasks.length) return [];
     const ids = new Set(state.graph.data.nodes.map(({ id }) => id));
@@ -158,6 +161,8 @@ export function useLiveGraph(graphId: string | null, revision: number) {
             setStatus("snapshot");
           } else if (message.type === "build-activity") {
             setActivity({ graphId: id, tasks: message.tasks });
+          } else if (message.type === "presence") {
+            setPresence({ graphId: id, loadSeq, revision, participants: message.participants });
           } else if (message.type === "balances-changed") {
             void refreshBalances();
           } else if (message.type === "operations" && !apply(message.operations)) {
@@ -167,6 +172,7 @@ export function useLiveGraph(graphId: string | null, revision: number) {
         connection.onclose = ({ code }) => {
           if (stopped || getPilotSession().revision !== revision) return;
           setActivity(null);
+          setPresence(null);
           if (code === 4403) {
             dispatch(setOpenedAccess({ id, access: { userId: user.id, revision, role: null } }));
             return;
@@ -242,5 +248,7 @@ export function useLiveGraph(graphId: string | null, revision: number) {
     submit: graphId ? submit : undefined,
     report: graphId ? report : undefined,
     tasks,
+    participants: status === "ready" && presence?.graphId === graphId &&
+      presence.loadSeq === loadSeq && presence.revision === revision ? presence.participants : undefined,
   };
 }

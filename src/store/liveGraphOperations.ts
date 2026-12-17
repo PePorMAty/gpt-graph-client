@@ -24,6 +24,8 @@ export type BuildActivity = {
 };
 export type ReportBuildActivity = (activity: Omit<BuildActivity, "actorName" | "stage"> & { stage: BuildStage | "clear" }) => void;
 
+export type LiveParticipant = { userId: string; name: string; role: "owner" | "editor" | "viewer" };
+
 export type GeneratedChange = {
   kind: "apply_generation";
   addedNodes: CustomNode[];
