@@ -101,6 +101,7 @@ const initialState: InitialGraphStateI = {
   originalPrompt: null,
   source: null,
   loadSeq: 0,
+  recoveredLoadSeq: -1,
   chainBuild: { status: "idle", error: null, nodeId: null, direction: null },
   chainSessions: {},
   stepChainSessions: {},
@@ -967,6 +968,7 @@ const gptSlice = createSlice({
         originalPrompt: string | null;
         /** Реестр презентация → цвет. Если передан — сбрасывает текущий. */
         presentationColors?: Record<string, string>;
+        recovering?: boolean;
         /** Пул источников + счётчики бейджа. Если не переданы — реконструируем из узлов. */
         sourcesPool?: Record<string, SourcesPoolEntry>;
         sourcesSeqCounter?: { up: number; down: number };
@@ -1006,6 +1008,7 @@ const gptSlice = createSlice({
 
       state.source = "loaded";
       state.loadSeq += 1;
+      if (action.payload.recovering) state.recoveredLoadSeq = state.loadSeq;
 
       state.rootId =
         state.data.nodes.length > 0

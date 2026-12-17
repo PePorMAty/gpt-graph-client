@@ -88,7 +88,6 @@ function saveCanvasSession({ graph, savedGraphs }: RootState, pending: OpenedGra
       ...opened, version: openedGraphVersion,
       payload: buildSaveGraphPayload({ originalPrompt, nodes, edges, leafNodes, hasMore, sourcesPool, sourcesSeqCounter }),
     });
-    sessionStorage.removeItem(DRAFT_KEY);
     sessionStorage.setItem(DRAFT_KEY, draft);
   } catch { /* если черновик превышает квоту, остаётся ссылка на серверный граф */ }
 }

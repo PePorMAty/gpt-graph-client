@@ -16,26 +16,30 @@ import { openGraphExtras } from "./graphExtras";
 import { loadGraphFromFile } from "./slices/gptSlice";
 import { markGraphSaved, setOpenedGraph } from "./slices/savedGraphSlice";
 import { graphSignature } from "../utils/graphSignature";
+import { normalizeNodes } from "../utils/normalize-nodes";
+import { normalizeEdges } from "../utils/normalize-edges";
 import { requestFitView } from "../utils/requestFitView";
 
 export type OpenedGraphDraft = { payload: SaveGraphPayload; version: number };
 
-export function putSavedGraphOnCanvas(dispatch: AppDispatch, id: string, file: SavedGraphFile, draft?: OpenedGraphDraft) {
+export function putSavedGraphOnCanvas(dispatch: AppDispatch, id: string, file: SavedGraphFile, draft?: OpenedGraphDraft, { recovering = false } = {}) {
   const { user, revision } = getPilotSession();
   if (!user || !file.pilotRole) throw new Error("Войдите в аккаунт и проверьте доступ к графу.");
   const restored = file.pilotRole === "viewer" ? undefined : draft;
   const payload = restored?.payload;
-  dispatch(loadGraphFromFile({
+  const load = loadGraphFromFile({
     nodes: payload?.nodes ?? file.graph.nodes, edges: payload?.edges ?? file.graph.edges,
     leafNodes: payload?.leaf_nodes ?? file.state.leaf_nodes, hasMore: payload?.has_more ?? file.state.has_more,
     originalPrompt: payload?.prompt ?? file.meta.prompt ?? null,
     sourcesPool: (payload?.sources ?? file.state.sources)?.pool,
     sourcesSeqCounter: (payload?.sources ?? file.state.sources)?.seqCounter,
-  }));
+    recovering,
+  });
+  dispatch(recovering ? { ...load, meta: { skipLocalHistory: true } } : load);
   dispatch(setOpenedGraph({ id, name: file.meta.name, version: restored?.version ?? file.meta.version ?? null, liveSync: file.liveSync,
     access: { userId: user.id, revision, role: file.pilotRole } }));
   dispatch(openGraphExtras(id));
-  dispatch(markGraphSaved({ signature: graphSignature(file.graph.nodes, file.graph.edges), opened: true }));
+  dispatch(markGraphSaved({ signature: graphSignature(normalizeNodes(file.graph.nodes), normalizeEdges(file.graph.edges)), opened: true }));
 }
 
 export const openSavedGraphOnCanvas = createAsyncThunk<

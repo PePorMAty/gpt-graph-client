@@ -27,6 +27,7 @@ export interface InitialGraphStateI {
    * узла прошлого графа.
    */
   loadSeq: number;
+  recoveredLoadSeq: number;
   chainBuild: {
     status: "idle" | "loading" | "succeeded" | "failed";
     error: string | null;

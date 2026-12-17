@@ -1841,16 +1841,18 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     if (loadSeqRef.current === loadSeq) return;
     loadSeqRef.current = loadSeq;
     layoutBackupRef.current = null;
+    setContextMenu(null);
+    setEdgeMenu(null);
+    setInsertTrState(null);
+    const graph = store.getState().graph;
+    if (graph.recoveredLoadSeq === loadSeq && graph.data.nodes.some(({ id }) => id === selectedNodeId)) return;
     setIsPanelOpen(false);
     setSelectedNodeId(null);
     setTempNodeLabel("");
     setTempNodeDescription("");
     setInitialLabel("");
     setInitialDescription("");
-    setContextMenu(null);
-    setEdgeMenu(null);
-    setInsertTrState(null);
-  }, [loadSeq]);
+  }, [loadSeq, selectedNodeId, store]);
 
   // Клик по пустому пространству — закрыть контекстные меню
   const onPaneClick = useCallback(() => {

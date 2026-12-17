@@ -197,6 +197,9 @@ const savedGraphsSlice = createSlice({
     clearSaveConflict(state) {
       state.saveConflict = null;
     },
+    setSaveConflict(state, { payload }: { payload: NonNullable<SavedGraphsState["saveConflict"]> }) {
+      if (state.openedGraphId === payload.id) state.saveConflict = payload;
+    },
     setOpenedAccess(state, { payload }: { payload: { id: string; access: OpenedGraphAccess } }) {
       if (state.openedGraphId === payload.id) state.openedAccess = payload.access;
     },
@@ -363,6 +366,7 @@ export const {
   clearLibrary,
   clearOpenedGraph,
   clearSaveConflict,
+  setSaveConflict,
   markGraphSaved,
 } = savedGraphsSlice.actions;
 export default savedGraphsSlice.reducer;

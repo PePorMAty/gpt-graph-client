@@ -4,21 +4,33 @@ import axios from "axios";
 import type { BuildActivity, LiveOperation, LiveParticipant, LiveRequest, ReportBuildActivity, SubmitLiveEdit } from "../store/liveGraphOperations";
 import type { Action } from "@reduxjs/toolkit";
 import { receiveHistory } from "../store/slices/historySlice";
+import type { SavedGraphMeta } from "../store/types";
 import type { RootState } from "../store/store";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
+import { loadSavedGraph } from "../store/api/saved-graph-api";
+import { putSavedGraphOnCanvas } from "../store/openSavedGraph";
 import { getPilotSession, refreshPilotSession } from "../store/api/pilot-auth";
 import { appendLiveNodes, applyGeneratedChange, applyLiveConnection, onNodesChange, refreshLiveLeaves, removeEdge, removeNodes, restoreMaterialBalances, updateNodeData } from "../store/slices/gptSlice";
 import { fetchMaterialBalances } from "../store/api/graph-extras-api";
 import { whenMaterialBalancesRestored } from "../store/graphExtras";
 import { isBalanceWritePending } from "../store/middleware/graphExtrasMiddleware";
 import { clearStepState } from "../store/slices/sourcesSlice";
-import { markGraphSaved, setLiveVersion, setOpenedAccess, setOpenedLiveSync } from "../store/slices/savedGraphSlice";
+import { markGraphSaved, setLiveVersion, setOpenedAccess, setOpenedLiveSync, setSaveConflict } from "../store/slices/savedGraphSlice";
 import { graphSignature } from "../utils/graphSignature";
 import { showToast } from "../components/toast/toastStore";
 
 import { createGraphCursors, type CursorPosition } from "./graphCursors";
 
-export type LiveGraphStatus = "connecting" | "ready" | "offline" | "snapshot";
+import { createLiveOperationQueue } from "./liveOperationQueue";
+
+export type LiveGraphStatus = "connecting" | "ready" | "offline" | "recovering" | "conflict";
+
+type LiveConnection = {
+  receive: (operations: LiveOperation[], submittedHere?: boolean) => boolean;
+  canSubmit: () => boolean;
+  resolveConflict: () => void;
+  signal: AbortSignal;
+};
 
 type StreamMessage = { type: "ready"; cursors?: boolean } | { type: "snapshot" | "balances-changed" } | { type: "operations"; operations: LiveOperation[] }
   | { type: "cursor"; userId: string; position: CursorPosition | null }
@@ -30,6 +42,8 @@ export function useLiveGraph(graphId: string | null, revision: number) {
   const loadSeq = useAppSelector((state) => state.graph.loadSeq);
   const [cursors] = useState(createGraphCursors);
   const [status, setStatus] = useState<LiveGraphStatus>("connecting");
+  const connectionRef = useRef<LiveConnection | null>(null);
+  const [saving, setSaving] = useState(false);
   const pendingWrite = useRef<Promise<unknown>>(Promise.resolve());
   const pendingActivity = useRef<Promise<unknown>>(Promise.resolve());
   const [activity, setActivity] = useState<{ graphId: string; tasks: BuildActivity[] } | null>(null);
@@ -43,18 +57,19 @@ export function useLiveGraph(graphId: string | null, revision: number) {
       (relatedNodeIds ?? []).every((id) => ids.has(id)));
   }, shallowEqual);
 
-  const apply = useCallback((operations: LiveOperation[], submittedHere = false) => {
-    const { graph: { data, loadSeq: currentLoad }, savedGraphs } = store.getState();
-    const { openedGraphId, openedGraphVersion, savedSignature } = savedGraphs;
-    if (!openedGraphId || openedGraphId !== graphId || openedGraphVersion == null ||
-        currentLoad !== loadSeq || getPilotSession().revision !== revision) return false;
-    const next = operations.filter(({ version }) => version > openedGraphVersion);
-    if (!next.length) return true;
-    if (next.some(({ version }, i) => version !== openedGraphVersion + i + 1)) return false;
+  const isCurrent = useCallback(() => {
+    const { graph, savedGraphs } = store.getState();
+    return Boolean(graphId && savedGraphs.openedGraphId === graphId && savedGraphs.openedLiveSync &&
+      savedGraphs.openedAccess?.role && savedGraphs.openedAccess.revision === revision &&
+      graph.loadSeq === loadSeq && getPilotSession().revision === revision);
+  }, [graphId, loadSeq, revision, store]);
 
-    const hadLocalEdits = graphSignature(data.nodes, data.edges) !== savedSignature;
+  const apply = useCallback((next: { operation: LiveOperation; submittedHere: boolean }[]) => {
+    const { openedGraphId } = store.getState().savedGraphs;
+    if (!openedGraphId || !next.length) return;
+
     let updateLeaves = false;
-    for (const operation of next) {
+    for (const { operation, submittedHere } of next) {
       const edit = (action: Action) => dispatch({
         ...action, meta: { skipLocalHistory: !submittedHere || "history" in operation },
       });
@@ -94,24 +109,31 @@ export function useLiveGraph(graphId: string | null, revision: number) {
           break;
       }
     }
-    const history = next.flatMap((operation) => operation.history ? [operation.history] : []);
+    const history = next.flatMap(({ operation }) => operation.history ? [operation.history] : []);
     if (history.length) dispatch(receiveHistory(history));
     if (updateLeaves) dispatch(refreshLiveLeaves());
-    dispatch(setLiveVersion({ id: openedGraphId, version: next[next.length - 1].version }));
-    if (!hadLocalEdits) {
-      const { nodes, edges } = store.getState().graph.data;
-      dispatch(markGraphSaved({ signature: graphSignature(nodes, edges), opened: true }));
-    }
-    return true;
-  }, [dispatch, graphId, loadSeq, revision, store]);
+    dispatch(setLiveVersion({ id: openedGraphId, version: next[next.length - 1].operation.version }));
+    const { nodes, edges } = store.getState().graph.data;
+    dispatch(markGraphSaved({ signature: graphSignature(nodes, edges), opened: true }));
+  }, [dispatch, store]);
 
   useEffect(() => {
     if (!graphId) return;
     const id: string = graphId;
+    const scope = new AbortController();
+    const queue = createLiveOperationQueue();
+    let recoveringSnapshot = false;
+    let conflict: SavedGraphMeta | undefined;
+    let waitingForOperations = false;
+    let needsSnapshot = false;
+    let streamReady = false;
     let stopped = false;
     let socket: WebSocket | undefined;
     let timer: ReturnType<typeof setTimeout>;
+    let nextRetry: (() => void) | undefined;
     let delay = 1000;
+    let catchupTimer: ReturnType<typeof setTimeout>;
+    let connectionTimer: ReturnType<typeof setTimeout>;
     let balancesRequest = 0;
 
     async function refreshBalances() {
@@ -138,11 +160,94 @@ export function useLiveGraph(graphId: string | null, revision: number) {
       }
     }
 
-    const retry = () => {
+    function schedule(action: () => void) {
       if (stopped) return;
-      timer = setTimeout(() => void connect(), delay);
+      clearTimeout(timer);
+      nextRetry = action;
+      timer = setTimeout(resume, delay);
       delay = Math.min(delay * 2, 10_000);
+    }
+
+    function resume() {
+      if (stopped || !nextRetry) return;
+      clearTimeout(timer);
+      const action = nextRetry;
+      nextRetry = undefined;
+      action();
+    }
+
+    function onVisibilityChange() {
+      if (document.visibilityState === "visible") resume();
+    }
+
+    function receive(operations: LiveOperation[], submittedHere = false) {
+      if (stopped || !isCurrent()) return false;
+      const version = store.getState().savedGraphs.openedGraphVersion;
+      if (version == null) return false;
+      const { next, hasGap } = queue.add(operations, version, submittedHere);
+      if (needsSnapshot) return true;
+      if (next.length && hasLocalChanges(store.getState())) {
+        needsSnapshot = true;
+        setStatus("recovering");
+        if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
+        else void restoreSnapshot();
+        return true;
+      }
+      apply(next);
+      waitingForOperations = hasGap;
+      if (hasGap) {
+        setStatus("recovering");
+        clearTimeout(catchupTimer);
+        catchupTimer = setTimeout(() => socket?.close(), 1000);
+      } else {
+        clearTimeout(catchupTimer);
+        if (streamReady) setStatus("ready");
+      }
+      return true;
+    }
+
+    async function restoreSnapshot() {
+      if (stopped || recoveringSnapshot || !isCurrent()) return;
+      const before = store.getState();
+      recoveringSnapshot = true;
+      setStatus("recovering");
+      try {
+        const file = await loadSavedGraph(id, scope.signal);
+        if (stopped || !isCurrent()) return;
+        const current = store.getState();
+        if (hasLocalChanges(current)) {
+          conflict = { ...file.meta, id, leafCount: file.state.leaf_nodes.length };
+          setStatus("conflict");
+          return;
+        }
+        if (current.graph !== before.graph || current.savedGraphs.openedGraphVersion !== before.savedGraphs.openedGraphVersion) {
+          schedule(() => void restoreSnapshot());
+          return;
+        }
+        putSavedGraphOnCanvas(dispatch, id, file, undefined, { recovering: true });
+      } catch (error) {
+        if (stopped || !isCurrent()) return;
+        if (axios.isAxiosError(error) && [403, 404].includes(error.response?.status ?? 0)) {
+          const user = getPilotSession().user;
+          if (user) dispatch(setOpenedAccess({ id, access: { userId: user.id, revision, role: null } }));
+          return;
+        }
+        setStatus("offline");
+        schedule(() => void restoreSnapshot());
+      } finally {
+        recoveringSnapshot = false;
+      }
+    }
+
+    const liveConnection: LiveConnection = {
+      receive,
+      canSubmit: () => !needsSnapshot,
+      resolveConflict: () => {
+        if (conflict && isCurrent()) dispatch(setSaveConflict({ id, current: conflict }));
+      },
+      signal: scope.signal,
     };
+    connectionRef.current = liveConnection;
 
     async function connect() {
       try {
@@ -157,25 +262,27 @@ export function useLiveGraph(graphId: string | null, revision: number) {
         url.searchParams.set("after", String(openedGraphVersion));
         url.searchParams.set("protocol", "4");
         url.searchParams.set("cursors", "1");
+        streamReady = false;
         const connection = new WebSocket(url);
         socket = connection;
-        let needsSnapshot = false;
+        connectionTimer = setTimeout(() => connection.close(), 15_000);
         connection.onmessage = (event) => {
-          if (stopped || getPilotSession().revision !== revision) return;
+          if (stopped || !isCurrent()) return;
           const message = JSON.parse(event.data) as StreamMessage;
           if (message.type === "ready") {
+            streamReady = true;
+            clearTimeout(connectionTimer);
             delay = 1000;
-            setStatus("ready");
+            setStatus(waitingForOperations ? "recovering" : "ready");
             if (message.cursors) cursors.setSender((position) => {
               if (connection.readyState === WebSocket.OPEN && connection.bufferedAmount < 16 * 1024) {
                 connection.send(JSON.stringify({ type: "cursor", position }));
               }
             });
           } else if (message.type === "snapshot") {
-            // Между операциями был сохранён целый снимок. Сохраняем локальное
-            // полотно и прежнюю версию до явного открытия свежего графа.
             needsSnapshot = true;
-            setStatus("snapshot");
+            setStatus("recovering");
+            connection.close();
           } else if (message.type === "build-activity") {
             setActivity({ graphId: id, tasks: message.tasks });
           } else if (message.type === "presence") {
@@ -184,12 +291,15 @@ export function useLiveGraph(graphId: string | null, revision: number) {
             if (message.userId !== user.id) cursors.receive(message.userId, message.position);
           } else if (message.type === "balances-changed") {
             void refreshBalances();
-          } else if (message.type === "operations" && !apply(message.operations)) {
-            connection.close();
+          } else if (message.type === "operations") {
+            receive(message.operations);
           }
         };
         connection.onclose = ({ code }) => {
-          if (stopped || getPilotSession().revision !== revision) return;
+          if (stopped || !isCurrent()) return;
+          streamReady = false;
+          clearTimeout(connectionTimer);
+          clearTimeout(catchupTimer);
           cursors.disconnect();
           setActivity(null);
           setPresence(null);
@@ -201,38 +311,52 @@ export function useLiveGraph(graphId: string | null, revision: number) {
             dispatch(setOpenedLiveSync({ id, enabled: false }));
             return;
           }
-          if (needsSnapshot) return;
+          if (needsSnapshot || code === 4009) {
+            needsSnapshot = true;
+            void restoreSnapshot();
+            return;
+          }
           setStatus("offline");
-          retry();
+          schedule(() => void connect());
         };
       } catch {
         if (!stopped) setStatus("offline");
-        retry();
+        schedule(() => void connect());
       }
     }
 
     setStatus("connecting");
+    window.addEventListener("online", resume);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     void connect();
     return () => {
       stopped = true;
+      window.removeEventListener("online", resume);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      scope.abort();
+      connectionRef.current = null;
       clearTimeout(timer);
+      clearTimeout(catchupTimer);
+      clearTimeout(connectionTimer);
       cursors.disconnect();
       socket?.close();
     };
-  }, [apply, cursors, dispatch, graphId, loadSeq, revision, store]);
+  }, [apply, cursors, dispatch, graphId, isCurrent, loadSeq, revision, store]);
 
   const submit: SubmitLiveEdit = useCallback((input: LiveRequest) => {
     const operation = "kind" in input ? { ...input, id: crypto.randomUUID() } : input;
-    const isCurrent = () => {
-      const { graph, savedGraphs } = store.getState();
-      return graphId && savedGraphs.openedGraphId === graphId && graph.loadSeq === loadSeq && getPilotSession().revision === revision;
-    };
     const queued = pendingWrite.current.then(async () => {
       if (!graphId || !isCurrent()) return false;
+      const connection = connectionRef.current;
+      if (!connection?.canSubmit()) {
+        showToast("error", "Дождитесь восстановления актуальной версии графа.");
+        return false;
+      }
       const { openedAccess, openedLiveSync } = store.getState().savedGraphs;
       if (!openedLiveSync || (openedAccess?.role !== "owner" && openedAccess?.role !== "editor")) return false;
       const url = `${import.meta.env.VITE_API_URL}/graph-files/${encodeURIComponent(graphId)}/live-operations?history=1`;
       const send = () => axios.post<LiveOperation>(url, operation, { timeout: 10_000 });
+      setSaving(true);
       try {
         let response;
         try { response = await send(); } catch (error) {
@@ -240,19 +364,25 @@ export function useLiveGraph(graphId: string | null, revision: number) {
           // При обрыве повторяем запрос с тем же UUID.
           response = await send();
         }
-        apply([response.data], true);
-        return isCurrent() === true;
+        if (!connection.receive([response.data], true)) return false;
+        const applied = await waitForVersion(store, response.data.version, connection.signal);
+        if (!applied && isCurrent()) {
+          showToast("info", "Сервер сохранил правку. Полотно обновится после восстановления связи.");
+        }
+        return applied && isCurrent();
       } catch (error) {
         if (isCurrent()) {
           const detail = axios.isAxiosError(error) ? error.response?.data?.error : undefined;
           showToast("error", typeof detail === "string" ? detail : "Сервер не подтвердил правку. Проверьте полотно после восстановления связи.");
         }
         return false;
+      } finally {
+        setSaving(false);
       }
     });
     pendingWrite.current = queued;
     return queued;
-  }, [apply, graphId, loadSeq, revision, store]);
+  }, [graphId, isCurrent, store]);
 
   const report: ReportBuildActivity = useCallback((task) => {
     if (!graphId) return;
@@ -266,6 +396,8 @@ export function useLiveGraph(graphId: string | null, revision: number) {
 
   return {
     status: graphId ? status : undefined,
+    saving: Boolean(graphId && saving),
+    resolveConflict: () => connectionRef.current?.resolveConflict(),
     submit: graphId ? submit : undefined,
     report: graphId ? report : undefined,
     tasks,
@@ -273,4 +405,25 @@ export function useLiveGraph(graphId: string | null, revision: number) {
     participants: status === "ready" && presence?.graphId === graphId &&
       presence.loadSeq === loadSeq && presence.revision === revision ? presence.participants : undefined,
   };
+}
+
+function waitForVersion(store: ReturnType<typeof useStore<RootState>>, version: number, signal: AbortSignal): Promise<boolean> {
+  const applied = () => (store.getState().savedGraphs.openedGraphVersion ?? 0) >= version;
+  if (signal.aborted || applied()) return Promise.resolve(!signal.aborted);
+  return new Promise((resolve) => {
+    const finish = (success: boolean) => {
+      clearTimeout(timer);
+      unsubscribe();
+      signal.removeEventListener("abort", cancel);
+      resolve(success);
+    };
+    const cancel = () => finish(false);
+    const unsubscribe = store.subscribe(() => { if (applied()) finish(true); });
+    const timer = setTimeout(cancel, 15_000);
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+}
+
+function hasLocalChanges({ graph, savedGraphs }: RootState) {
+  return graphSignature(graph.data.nodes, graph.data.edges) !== savedGraphs.savedSignature;
 }

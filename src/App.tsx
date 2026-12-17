@@ -225,7 +225,7 @@ function Workspace() {
       </div>
 
       {showBuildActivity && <BuildActivityList tasks={live.tasks} />}
-      {isGraphScreen && graphAllowed && <StatusBar liveStatus={live.status} />}
+      {isGraphScreen && graphAllowed && <StatusBar liveStatus={live.status} liveSaving={live.saving} resolveLiveConflict={live.resolveConflict} />}
 
       {!hasSavedGraph && <ShareGraphModal isOpen={shareOpen} onClose={() => setShareOpen(false)} />}
       {accessGraphId && accessGraphId === openedGraphId && canManageGraph && (

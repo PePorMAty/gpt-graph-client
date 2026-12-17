@@ -28,7 +28,8 @@ const liveLabels = {
   connecting: "Подключение…",
   ready: "Совместная работа",
   offline: "Восстанавливаем связь…",
-  snapshot: "Есть новая версия. Откройте граф заново.",
+  recovering: "Синхронизируем граф…",
+  conflict: "На сервере новая версия. Ваш черновик открыт.",
 };
 
 function formatTime(iso: string): string {
@@ -44,6 +45,8 @@ interface StatusBarProps {
    */
   readOnly?: boolean;
   liveStatus?: LiveGraphStatus;
+  liveSaving?: boolean;
+  resolveLiveConflict?: () => void;
 }
 
 /**
@@ -54,7 +57,7 @@ interface StatusBarProps {
  * на объединённых графах в несколько сотен узлов «всего узлов» ни о чём не
  * говорит, а «сколько сейчас на экране» — говорит.
  */
-export const StatusBar = ({ readOnly = false, liveStatus }: StatusBarProps) => {
+export const StatusBar = ({ readOnly = false, liveStatus, liveSaving, resolveLiveConflict }: StatusBarProps) => {
   const { zoomIn, zoomOut, fitView } = useReactFlow();
   const viewport = useViewport();
   const width = useStore((s) => s.width);
@@ -107,6 +110,8 @@ export const StatusBar = ({ readOnly = false, liveStatus }: StatusBarProps) => {
     [readOnly, nodes, edges],
   );
   const dirty = nodes.length > 0 && signature !== savedSignature;
+  const waitingForSync = Boolean(liveStatus && liveStatus !== "ready");
+  const saveLabel = liveSaving ? "Сохраняем изменения…" : dirty ? "Изменения не сохранены" : "Все изменения сохранены";
   const savedTime = savedAt ? formatTime(savedAt) : null;
 
   return (
@@ -177,17 +182,20 @@ export const StatusBar = ({ readOnly = false, liveStatus }: StatusBarProps) => {
         </div>
 
         {liveStatus && <span className={styles.liveStatus} role="status">{liveLabels[liveStatus]}</span>}
-        {!readOnly && (
+        {liveStatus === "conflict" && <button type="button" className={styles.liveStatus} onClick={resolveLiveConflict}>
+          Разрешить конфликт
+        </button>}
+        {!readOnly && (!waitingForSync || dirty || liveSaving) && (
           <span
             className={`${styles.save} ${dirty ? styles.saveDirty : ""}`}
             title={
-              dirty
+              liveSaving ? "Ждём подтверждения и обновления полотна" : dirty
                 ? "На полотне есть правки, которых нет в сохранённом графе"
                 : "Полотно совпадает с сохранённым графом"
             }
           >
             <span className={styles.saveDot} aria-hidden />
-            {dirty ? "Изменения не сохранены" : "Все изменения сохранены"}
+            {saveLabel}
             {!dirty && savedTime && (
               <span className={styles.saveTime}>{savedTime}</span>
             )}
