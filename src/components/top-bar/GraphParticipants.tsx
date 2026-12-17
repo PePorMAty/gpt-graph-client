@@ -2,6 +2,7 @@ import { useId, useRef, useState } from "react";
 
 import { useDismiss } from "../../hooks/useDismiss";
 import type { LiveParticipant } from "../../store/liveGraphOperations";
+import { participantColor } from "../../utils/participantColor";
 import styles from "./GraphParticipants.module.css";
 
 const roles: Record<LiveParticipant["role"], string> = {
@@ -10,9 +11,9 @@ const roles: Record<LiveParticipant["role"], string> = {
   viewer: "Наблюдатель",
 };
 
-function Avatar({ name, role }: LiveParticipant) {
+function Avatar({ name, userId }: LiveParticipant) {
   const initials = name.trim().split(/\s+/).slice(0, 2).map((part) => Array.from(part)[0]).join("").toUpperCase();
-  return <span className={`${styles.avatar} ${styles[role]}`} aria-hidden="true">{initials || "?"}</span>;
+  return <span className={styles.avatar} style={{ backgroundColor: participantColor(userId), color: "#fff" }} aria-hidden="true">{initials || "?"}</span>;
 }
 
 export function GraphParticipants({ participants, currentUserId }: { participants: LiveParticipant[]; currentUserId?: string }) {

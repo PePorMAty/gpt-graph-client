@@ -35,6 +35,7 @@ const ITEMS: RailItem[] = [
 
 interface LeftRailProps {
   active: RailSection;
+  readOnly?: boolean;
   onSelect: (section: RailSection) => void;
 }
 
@@ -43,9 +44,9 @@ interface LeftRailProps {
  * Повторный клик по открытому разделу закрывает панель и возвращает
  * полотно без «обвеса» (см. App).
  */
-export const LeftRail = ({ active, onSelect }: LeftRailProps) => (
+export const LeftRail = ({ active, onSelect, readOnly }: LeftRailProps) => (
   <nav className={styles.rail} aria-label="Разделы">
-    {ITEMS.map(({ id, Icon, title }) => (
+    {ITEMS.filter(({ id }) => !readOnly || id === "history").map(({ id, Icon, title }) => (
       <button
         key={id}
         type="button"

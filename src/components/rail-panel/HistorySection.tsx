@@ -24,6 +24,7 @@ import {
   TrashIcon,
   type IconProps,
 } from "../icons";
+import { participantColor } from "../../utils/participantColor";
 import styles from "./PanelSection.module.css";
 
 /** Иконка и подпись типа записи. */
@@ -94,6 +95,7 @@ export const HistorySection = () => {
 
   const entries = useAppSelector((s) => s.history.entries);
   const nodes = useAppSelector((s) => s.graph.data.nodes);
+  const readOnly = useAppSelector((s) => s.savedGraphs.openedAccess?.role === "viewer");
   const graphName = useAppSelector((s) => s.savedGraphs.openedGraphName);
   const originalPrompt = useAppSelector((s) => s.graph.originalPrompt);
   const title = graphName || originalPrompt || "без названия";
@@ -109,7 +111,8 @@ export const HistorySection = () => {
       if (!q) return true;
       return (
         e.title.toLowerCase().includes(q) ||
-        (e.details ?? "").toLowerCase().includes(q)
+        (e.details ?? "").toLowerCase().includes(q) ||
+        (e.author?.name ?? "").toLowerCase().includes(q)
       );
     });
   }, [entries, query, group]);
@@ -231,9 +234,11 @@ export const HistorySection = () => {
                           </button>
                         )}
                       </div>
-                      <time className={styles.historyTime} dateTime={e.at}>
-                        {formatTime(e.at)}
-                      </time>
+                      <div className={styles.historyMeta}>
+                        <time className={styles.historyTime} dateTime={e.at}>{formatTime(e.at)}</time>
+                        {e.author && <span className={styles.historyAuthor} title={e.author.name}
+                          style={{ color: participantColor(e.author.userId) }}>{e.author.name}</span>}
+                      </div>
                     </li>
                   );
                 })}
@@ -247,13 +252,13 @@ export const HistorySection = () => {
         <span>
           История графа «{title}». Всего записей: {entries.length}
         </span>
-        <button
+        {!readOnly && <button
           type="button"
           className={styles.footerBtn}
           onClick={() => dispatch(clearHistoryEverywhere())}
         >
           Очистить историю
-        </button>
+        </button>}
       </div>
     </div>
   );

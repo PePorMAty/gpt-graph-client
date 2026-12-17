@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  acceptPilotInvite, inviteToPilotGraph, signIn, signOut, usePilotSession,
+  acceptPilotInvite, inviteToPilotGraph, signOut, updatePilotProfile, usePilotSession,
 } from "../../store/api/pilot-auth";
 import { useAppDispatch } from "../../store/hooks";
 import { fetchSavedGraphsThunk } from "../../store/slices/savedGraphSlice";
 import { showToast } from "../toast/toastStore";
+import { formatProfileText } from "./AuthPage";
 import styles from "./PilotAccount.module.css";
 
 export function InviteForm({ graphId }: { graphId: string }) {
@@ -52,7 +53,7 @@ export function PilotAccount({ invite, onClose, onSignedOut }: {
   const dispatch = useAppDispatch();
   const { user } = usePilotSession();
   const dialog = useRef<HTMLDialogElement>(null);
-  const [register, setRegister] = useState(Boolean(invite));
+  const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
 
@@ -69,49 +70,70 @@ export function PilotAccount({ invite, onClose, onSignedOut }: {
     finally { setBusy(false); }
   }
 
+  if (!user) return null;
+  const displayDate = (value: string) => new Date(value).toLocaleDateString("ru-RU");
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    const email = String(fields.get("email"));
-    const password = String(fields.get("password"));
+    const name = formatProfileText(String(fields.get("name")));
+    const organization = formatProfileText(String(fields.get("organization")));
     void run(async () => {
-      const name = String(fields.get("name") ?? "").trim();
-      if (register && !name) throw new Error("Введите имя.");
-      await signIn({ email, password, ...(register ? { name, invite } : {}) });
-      if (register) showToast("success", "Граф доступен в библиотеке");
-      if (register || !invite) onClose();
+      if (!name) throw new Error("Введите имя.");
+      await updatePilotProfile({ name, organization });
+      setEditing(false);
+      showToast("success", "Профиль обновлён");
     });
   }
 
   return (
-    <dialog ref={dialog} className={styles.dialog} aria-labelledby="pilot-account-title" onCancel={(event) => { event.preventDefault(); onClose(); }}>
+    <dialog ref={dialog} className={`${styles.dialog} ${styles.profile}`} aria-labelledby="pilot-account-title"
+      onCancel={(event) => { event.preventDefault(); onClose(); }}>
       <header className={styles.header}>
-        <h2 id="pilot-account-title">{user ? "Аккаунт" : register ? "Регистрация по приглашению" : "Вход"}</h2>
+        <h2 id="pilot-account-title">Профиль аккаунта</h2>
         <button type="button" onClick={onClose} aria-label="Закрыть">×</button>
       </header>
-      {user ? (
-        <div className={styles.form}>
-          <p>{user.name} · {user.email}{user.siteRole === "admin" ? " · Администратор" : ""}</p>
+
+      <div className={styles.profileCard}>
+        <div className={styles.identity}>
+          <div className={styles.avatar} aria-hidden="true">{Array.from(user.name.trim())[0]?.toUpperCase() ?? "?"}</div>
+          <div className={styles.identityText}>
+            <strong>{user.name}</strong>
+            <span>{user.email}</span>
+            <span className={styles.badge}>{user.siteRole === "admin" ? "Администратор" : "Пользователь"}</span>
+          </div>
+        </div>
+        <dl className={styles.profileDetails}>
+          <div><dt>Организация</dt><dd>{user.organization || "Не указана"}</dd></div>
+          {user.createdAt && <div><dt>Зарегистрирован</dt><dd>{displayDate(user.createdAt)}</dd></div>}
+          {user.lastLoginAt && <div><dt>Последний вход</dt><dd>{displayDate(user.lastLoginAt)}</dd></div>}
+        </dl>
+      </div>
+
+      {editing ? (
+        <form className={styles.form} onSubmit={submit}>
+          <label>Имя пользователя <input name="name" autoComplete="name" required maxLength={100} defaultValue={user.name} autoFocus /></label>
+          <label>Организация <input name="organization" autoComplete="organization" maxLength={160} defaultValue={user.organization ?? ""} /></label>
+          <div className={styles.profileActions}>
+            <button type="button" disabled={busy} onClick={() => { setEditing(false); setStatus(""); }}>Отмена</button>
+            <button className={styles.primary} disabled={busy}>Сохранить</button>
+          </div>
+        </form>
+      ) : (
+        <div className={styles.profileActions}>
           {invite && <button type="button" className={styles.primary} disabled={busy} onClick={() => void run(async () => {
             await acceptPilotInvite(invite);
             void dispatch(fetchSavedGraphsThunk());
             showToast("success", "Граф доступен в библиотеке");
             onClose();
           })}>Принять приглашение</button>}
+          <button type="button" className={styles.primary} disabled={busy} onClick={() => { setEditing(true); setStatus(""); }}>Редактировать профиль</button>
           <button type="button" disabled={busy} onClick={() => void run(async () => {
             await signOut();
             onSignedOut();
             onClose();
           })}>Выйти</button>
         </div>
-      ) : (
-        <form className={styles.form} onSubmit={submit}>
-          {register && <label>Имя <input name="name" autoComplete="name" required maxLength={100} /></label>}
-          <label>Почта <input name="email" type="email" autoComplete="username" required maxLength={254} /></label>
-          <label>Пароль <input name="password" type="password" autoComplete={register ? "new-password" : "current-password"} minLength={12} maxLength={128} required /></label>
-          <button className={styles.primary} disabled={busy}>{register ? "Создать аккаунт" : "Войти"}</button>
-          {invite && <button type="button" onClick={() => { setRegister(!register); setStatus(""); }}>{register ? "У меня уже есть аккаунт" : "Зарегистрироваться по приглашению"}</button>}
-        </form>
       )}
       {status && <p role="alert" className={styles.error}>{status}</p>}
     </dialog>

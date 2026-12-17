@@ -1,6 +1,6 @@
 import type { Connection, Edge, XYPosition } from "@xyflow/react";
 import type { CustomNode } from "../types";
-import type { BuildDirection, ProductCard } from "./types";
+import type { BuildDirection, HistoryEntry, ProductCard } from "./types";
 
 export type LiveNodeInput = {
   id: string;
@@ -60,5 +60,5 @@ export type LiveEdit = BasicChange | GeneratedChange |
   removedEdges: string[];
 };
 
-export type LiveOperation = { version: number } & ({ node: CustomNode } | { change: LiveEdit });
+export type LiveOperation = { version: number; history?: HistoryEntry | null } & ({ node: CustomNode } | { change: LiveEdit });
 export type SubmitLiveEdit = (request: LiveRequest) => Promise<boolean>;

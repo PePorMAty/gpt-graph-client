@@ -4,10 +4,18 @@ import type { GraphRole, SavedGraphMeta } from "../types";
 
 export type PilotRole = GraphRole;
 export type PilotGraph = SavedGraphMeta & { pilotRole: PilotRole };
-type Account = { id: string; name: string; email: string; siteRole: "user" | "admin" };
-type Session = { user: Account | null; revision: number };
+type Account = {
+  id: string;
+  name: string;
+  email: string;
+  siteRole: "user" | "admin";
+  organization?: string;
+  createdAt?: string;
+  lastLoginAt?: string | null;
+};
+type Session = { user: Account | null; revision: number; ready: boolean };
 
-let session: Session = { user: null, revision: 0 };
+let session: Session = { user: null, revision: 0, ready: false };
 let refreshPromise: Promise<Account | null> | null = null;
 let initialized = false;
 const listeners = new Set<() => void>();
@@ -28,7 +36,7 @@ export const usePilotSession = () => useSyncExternalStore(subscribe, getSnapshot
 
 function setSession(user: Account | null) {
   const changed = session.user?.id !== user?.id;
-  session = { user, revision: session.revision + Number(changed) };
+  session = { user, revision: session.revision + Number(changed), ready: true };
   listeners.forEach((listener) => listener());
 }
 
@@ -89,7 +97,7 @@ export const refreshPilotSession = refreshSession;
 export function initializePilotSession() {
   if (initialized || !supportsPilotAuth()) return;
   initialized = true;
-  void refreshSession().catch(() => {});
+  void refreshSession().catch(() => { if (!session.ready) setSession(null); });
   window.addEventListener("focus", () => {
     void refreshSession().catch(() => {});
   });
@@ -109,7 +117,7 @@ export function initializePilotSession() {
   });
 }
 
-export function signIn(input: { email: string; password: string; name?: string; invite?: string }) {
+export function signIn(input: { email: string; password: string; name?: string; organization?: string; invite?: string }) {
   return withSessionLock(async () => {
     const { user } = await call<{ user: Account }>(input.name ? "register" : "login", input);
     setSession(user);
@@ -131,6 +139,12 @@ async function authorizedCall<T>(route: string, body?: object): Promise<T> {
     if (!(error instanceof AuthError) || error.status !== 401 || !previous || (await refreshSession())?.id !== previous) throw error;
     return call<T>(route, body);
   }
+}
+
+export async function updatePilotProfile(input: { name: string; organization: string }) {
+  const priorUser = session.user?.id;
+  const { user } = await authorizedCall<{ user: Account }>("profile", input);
+  if (session.user?.id === priorUser) setSession(user);
 }
 
 export async function listPilotGraphs(): Promise<PilotGraph[]> {

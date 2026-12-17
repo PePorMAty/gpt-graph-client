@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Routes, Route, useLocation, useNavigate } from "react-router-dom";
+import { Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { ReactFlowProvider } from "@xyflow/react";
 
 import { Flow } from "./Flow";
@@ -15,6 +15,7 @@ import { GuidePage } from "./components/guide/GuidePage";
 import { ToastContainer } from "./components/toast/ToastContainer";
 import { useAppDispatch, useAppSelector } from "./store/hooks";
 import { setBalanceMode } from "./store/slices/materialBalanceSlice";
+import { AuthPage } from "./components/pilot-account/AuthPage";
 import { PilotAccount } from "./components/pilot-account/PilotAccount";
 import { getMyGraphAccess, initializePilotSession, supportsPilotAuth, usePilotSession } from "./store/api/pilot-auth";
 import { GraphShareDialog } from "./components/library/GraphShareDialog";
@@ -58,7 +59,6 @@ function Workspace() {
   const canManageGraph = isGraphScreen && graphAllowed && openedAccess?.role === "owner";
   const live = useLiveGraph(openedLiveSync && graphAllowed ? openedGraphId : null, auth.revision);
 
-  useEffect(() => { initializePilotSession(); }, []);
   useEffect(() => { if (!auth.user) dispatch(clearLibrary()); }, [auth.user, dispatch]);
   useEffect(() => {
     const token = new URLSearchParams(location.hash.slice(1)).get("invite");
@@ -133,7 +133,9 @@ function Workspace() {
   }, []);
 
   const panelSection = PANEL_SECTIONS.includes(section) ? section : null;
-  const panelOpen = isGraphScreen && panelSection !== null;
+  const viewerGraph = graphAllowed && openedAccess?.role === "viewer";
+  const panelOpen = isGraphScreen && panelSection !== null &&
+    (!graphReadOnly || (viewerGraph && panelSection === "history"));
 
   // Материальный баланс на полотне включается его вкладкой левой панели:
   // открыта — на узлах расчёты, щелчок по преобразованию выбирает его;
@@ -178,8 +180,8 @@ function Workspace() {
       <div className={styles.main} inert={!graphAllowed && isGraphScreen} aria-hidden={!graphAllowed && isGraphScreen ? true : undefined}>
         {/* Рельс — инструменты полотна. В библиотеке им нечего делать, и её
             список графов занимает освободившееся место. */}
-        {isGraphScreen && !graphReadOnly && (
-          <LeftRail active={section} onSelect={handleRailSelect} />
+        {isGraphScreen && (!graphReadOnly || viewerGraph) && (
+          <LeftRail active={section} onSelect={handleRailSelect} readOnly={viewerGraph} />
         )}
 
         {/* --panel-offset: ширина открытой панели. Панель над холстом
@@ -198,10 +200,11 @@ function Workspace() {
           {/* При переходах в библиотеку сохраняем полотно и положение камеры. */}
           <div className={`${styles.canvasLayer} ${isGraphScreen ? "" : styles.hiddenCanvas}`} inert={!isGraphScreen}>
             <Flow active={isGraphScreen && graphAllowed} pilotGraph={pilotCopy || openedLiveSync} pilotReadOnly={graphReadOnly}
-              viewerGraph={graphAllowed && openedAccess?.role === "viewer"} submitLiveEdit={live.submit} reportBuildActivity={live.report} />
+              remoteCursors={live.participants && { channel: live.cursors, participants: live.participants, currentUserId: auth.user?.id }}
+              viewerGraph={viewerGraph} submitLiveEdit={live.submit} reportBuildActivity={live.report} />
           </div>
 
-          {panelOpen && panelSection && !graphReadOnly && (
+          {panelOpen && panelSection && (
             <RailPanel
               section={panelSection}
               onClose={() => setSection("graph")}
@@ -231,13 +234,30 @@ function Workspace() {
       {/* Окно «Граф изменили, пока вы работали» — сохраняют и с полотна, и из
           библиотеки, поэтому оно общее. */}
       {graphAllowed && <SaveConflictModal />}
-      {accountOpen && <PilotAccount invite={invite} onSignedOut={closeSavedGraph}
+      {accountOpen && <PilotAccount invite={invite} onSignedOut={() => { closeSavedGraph(); navigate("/", { replace: true }); }}
         onClose={() => { setAccountOpen(false); setInvite(""); }} />}
     </div>
   );
 }
 
+function WorkspaceRoute() {
+  const auth = usePilotSession();
+  const { pathname, hash, search } = useLocation();
+
+  if (supportsPilotAuth()) {
+    if (!auth.ready) return <p role="status" className={styles.sessionLoading}>Проверяем вход…</p>;
+    if (!auth.user) return <AuthPage key={pathname} />;
+    if (pathname === "/login" || pathname === "/register") {
+      const library = new URLSearchParams(search).get("next") === "library";
+      return <Navigate to={{ pathname: library ? "/library" : "/", hash }} replace />;
+    }
+  }
+
+  return <ReactFlowProvider><Workspace /></ReactFlowProvider>;
+}
+
 function App() {
+  useEffect(() => { initializePilotSession(); }, []);
   return (
     <>
       <Routes>
@@ -255,11 +275,7 @@ function App() {
         <Route path="/guide" element={<GuidePage />} />
         <Route
           path="*"
-          element={
-            <ReactFlowProvider>
-              <Workspace />
-            </ReactFlowProvider>
-          }
+          element={<WorkspaceRoute />}
         />
       </Routes>
       <ToastContainer />

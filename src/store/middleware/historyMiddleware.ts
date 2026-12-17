@@ -1,3 +1,4 @@
+import { getPilotSession } from "../api/pilot-auth";
 import type { Middleware } from "@reduxjs/toolkit";
 
 import type { RootState } from "../store";
@@ -379,6 +380,8 @@ export const historyMiddleware: Middleware =
       return next(action);
     }
 
+    if ((action as { meta?: { skipLocalHistory?: boolean } }).meta?.skipLocalHistory) return next(action);
+
     const before = store.getState() as RootState;
     const result = next(action);
     const after = store.getState() as RootState;
@@ -394,7 +397,10 @@ export const historyMiddleware: Middleware =
       before,
       after,
     );
-    if (entry) store.dispatch(pushHistory(entry));
+    if (entry) {
+      const { user } = getPilotSession();
+      store.dispatch(pushHistory({ ...entry, ...(user && { author: { userId: user.id, name: user.name } }) }));
+    }
 
     return result;
   };

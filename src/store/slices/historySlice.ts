@@ -40,6 +40,11 @@ const historySlice = createSlice({
         };
       },
     },
+    receiveHistory(state, action: PayloadAction<HistoryEntry[]>) {
+      const current = new Map(state.entries.map((entry) => [entry.id, entry]));
+      for (const entry of action.payload) current.set(entry.id, entry);
+      state.entries = [...current.values()].sort((a, b) => b.at.localeCompare(a.at)).slice(0, LIMIT);
+    },
     clearHistory(state) {
       state.entries = [];
     },
@@ -50,6 +55,6 @@ const historySlice = createSlice({
   },
 });
 
-export const { pushHistory, clearHistory, restoreHistory } =
+export const { pushHistory, receiveHistory, clearHistory, restoreHistory } =
   historySlice.actions;
 export default historySlice.reducer;

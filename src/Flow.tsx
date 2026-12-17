@@ -1,3 +1,5 @@
+import { RemoteCursors } from "./components/remote-cursors/RemoteCursors";
+import type { ComponentProps } from "react";
 // components/Flow.tsx
 import { useCallback, useRef, useState, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useStore } from "react-redux";
@@ -228,6 +230,7 @@ interface FlowProps {
   active?: boolean;
   submitLiveEdit?: SubmitLiveEdit;
   reportBuildActivity?: ReportBuildActivity;
+  remoteCursors?: Omit<ComponentProps<typeof RemoteCursors>, "selectedNodeId">;
 }
 
 /** Состав графа для «верни раскладку»: какие узлы и связи, без мест. */
@@ -237,7 +240,7 @@ function layoutShape(nodes: { id: string }[], edges: Edge[]): string {
   return `${ids}#${links}`;
 }
 
-export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = false, viewerGraph = false, active = true, submitLiveEdit, reportBuildActivity }: FlowProps = {}) => {
+export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = false, viewerGraph = false, active = true, submitLiveEdit, reportBuildActivity, remoteCursors }: FlowProps = {}) => {
   const [livePositions, setLivePositions] = useState<ReadonlyMap<string, XYPosition>>(() => new Map());
   const dispatch = useAppDispatch();
   const store = useStore<RootState>();
@@ -4135,6 +4138,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
           color="#c4dcf2"
           style={{ background: "var(--c-canvas)" }}
         />
+        {active && remoteCursors && <RemoteCursors {...remoteCursors} selectedNodeId={selectedNodeId} />}
       </ReactFlow>
 
       {/* Мини-карта — своя, а не штатная: она следит за камерой и показывает

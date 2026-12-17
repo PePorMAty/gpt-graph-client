@@ -49,9 +49,6 @@
 }
 
 .stack .avatar + .avatar { margin-left: -6px; }
-.owner { color: var(--c-brand-ink); background: var(--c-brand-soft); }
-.editor { color: var(--c-text); background: var(--c-product-soft); }
-.viewer { color: var(--c-text-soft); background: var(--c-surface-active); }
 
 .count {
   font-size: var(--fs-sm);

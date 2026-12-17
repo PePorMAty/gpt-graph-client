@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { shallowEqual, useStore } from "react-redux";
 import axios from "axios";
 import type { BuildActivity, LiveOperation, LiveParticipant, LiveRequest, ReportBuildActivity, SubmitLiveEdit } from "../store/liveGraphOperations";
+import type { Action } from "@reduxjs/toolkit";
+import { receiveHistory } from "../store/slices/historySlice";
 import type { RootState } from "../store/store";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { getPilotSession, refreshPilotSession } from "../store/api/pilot-auth";
@@ -14,15 +16,19 @@ import { markGraphSaved, setLiveVersion, setOpenedAccess, setOpenedLiveSync } fr
 import { graphSignature } from "../utils/graphSignature";
 import { showToast } from "../components/toast/toastStore";
 
+import { createGraphCursors, type CursorPosition } from "./graphCursors";
+
 export type LiveGraphStatus = "connecting" | "ready" | "offline" | "snapshot";
 
-type StreamMessage = { type: "ready" | "snapshot" | "balances-changed" } | { type: "operations"; operations: LiveOperation[] }
+type StreamMessage = { type: "ready"; cursors?: boolean } | { type: "snapshot" | "balances-changed" } | { type: "operations"; operations: LiveOperation[] }
+  | { type: "cursor"; userId: string; position: CursorPosition | null }
   | { type: "build-activity"; tasks: BuildActivity[] } | { type: "presence"; participants: LiveParticipant[] };
 
 export function useLiveGraph(graphId: string | null, revision: number) {
   const store = useStore<RootState>();
   const dispatch = useAppDispatch();
   const loadSeq = useAppSelector((state) => state.graph.loadSeq);
+  const [cursors] = useState(createGraphCursors);
   const [status, setStatus] = useState<LiveGraphStatus>("connecting");
   const pendingWrite = useRef<Promise<unknown>>(Promise.resolve());
   const pendingActivity = useRef<Promise<unknown>>(Promise.resolve());
@@ -37,7 +43,7 @@ export function useLiveGraph(graphId: string | null, revision: number) {
       (relatedNodeIds ?? []).every((id) => ids.has(id)));
   }, shallowEqual);
 
-  const apply = useCallback((operations: LiveOperation[]) => {
+  const apply = useCallback((operations: LiveOperation[], submittedHere = false) => {
     const { graph: { data, loadSeq: currentLoad }, savedGraphs } = store.getState();
     const { openedGraphId, openedGraphVersion, savedSignature } = savedGraphs;
     if (!openedGraphId || openedGraphId !== graphId || openedGraphVersion == null ||
@@ -49,15 +55,18 @@ export function useLiveGraph(graphId: string | null, revision: number) {
     const hadLocalEdits = graphSignature(data.nodes, data.edges) !== savedSignature;
     let updateLeaves = false;
     for (const operation of next) {
+      const edit = (action: Action) => dispatch({
+        ...action, meta: { skipLocalHistory: !submittedHere || "history" in operation },
+      });
       if ("node" in operation) {
-        dispatch(appendLiveNodes([operation.node]));
+        edit(appendLiveNodes([operation.node]));
         updateLeaves = true;
         continue;
       }
       const { change } = operation;
       switch (change.kind) {
         case "remove_nodes":
-          dispatch(removeNodes(change.ids));
+          edit(removeNodes(change.ids));
           for (const nodeId of change.ids) {
             dispatch(clearStepState({ nodeId, direction: "up" }));
             dispatch(clearStepState({ nodeId, direction: "down" }));
@@ -65,26 +74,28 @@ export function useLiveGraph(graphId: string | null, revision: number) {
           updateLeaves = true;
           break;
         case "move_nodes":
-          dispatch(onNodesChange(change.moves.map(({ id, position }) => ({ type: "position", id, position }))));
+          edit(onNodesChange(change.moves.map(({ id, position }) => ({ type: "position", id, position }))));
           break;
         case "edit_card":
         case "fill_card":
-          dispatch(updateNodeData({ nodeId: change.nodeId, data: change.fields }));
+          edit(updateNodeData({ nodeId: change.nodeId, data: change.fields }));
           break;
         case "remove_edge":
-          dispatch(removeEdge(change.edgeId));
+          edit(removeEdge(change.edgeId));
           updateLeaves = true;
           break;
         case "connect":
-          dispatch(applyLiveConnection(change));
+          edit(applyLiveConnection(change));
           updateLeaves = true;
           break;
         case "apply_generation":
-          dispatch(applyGeneratedChange(change));
+          edit(applyGeneratedChange(change));
           updateLeaves = true;
           break;
       }
     }
+    const history = next.flatMap((operation) => operation.history ? [operation.history] : []);
+    if (history.length) dispatch(receiveHistory(history));
     if (updateLeaves) dispatch(refreshLiveLeaves());
     dispatch(setLiveVersion({ id: openedGraphId, version: next[next.length - 1].version }));
     if (!hadLocalEdits) {
@@ -145,6 +156,7 @@ export function useLiveGraph(graphId: string | null, revision: number) {
         url.searchParams.set("id", id);
         url.searchParams.set("after", String(openedGraphVersion));
         url.searchParams.set("protocol", "4");
+        url.searchParams.set("cursors", "1");
         const connection = new WebSocket(url);
         socket = connection;
         let needsSnapshot = false;
@@ -154,6 +166,11 @@ export function useLiveGraph(graphId: string | null, revision: number) {
           if (message.type === "ready") {
             delay = 1000;
             setStatus("ready");
+            if (message.cursors) cursors.setSender((position) => {
+              if (connection.readyState === WebSocket.OPEN && connection.bufferedAmount < 16 * 1024) {
+                connection.send(JSON.stringify({ type: "cursor", position }));
+              }
+            });
           } else if (message.type === "snapshot") {
             // Между операциями был сохранён целый снимок. Сохраняем локальное
             // полотно и прежнюю версию до явного открытия свежего графа.
@@ -163,6 +180,8 @@ export function useLiveGraph(graphId: string | null, revision: number) {
             setActivity({ graphId: id, tasks: message.tasks });
           } else if (message.type === "presence") {
             setPresence({ graphId: id, loadSeq, revision, participants: message.participants });
+          } else if (message.type === "cursor") {
+            if (message.userId !== user.id) cursors.receive(message.userId, message.position);
           } else if (message.type === "balances-changed") {
             void refreshBalances();
           } else if (message.type === "operations" && !apply(message.operations)) {
@@ -171,6 +190,7 @@ export function useLiveGraph(graphId: string | null, revision: number) {
         };
         connection.onclose = ({ code }) => {
           if (stopped || getPilotSession().revision !== revision) return;
+          cursors.disconnect();
           setActivity(null);
           setPresence(null);
           if (code === 4403) {
@@ -196,9 +216,10 @@ export function useLiveGraph(graphId: string | null, revision: number) {
     return () => {
       stopped = true;
       clearTimeout(timer);
+      cursors.disconnect();
       socket?.close();
     };
-  }, [apply, dispatch, graphId, loadSeq, revision, store]);
+  }, [apply, cursors, dispatch, graphId, loadSeq, revision, store]);
 
   const submit: SubmitLiveEdit = useCallback((input: LiveRequest) => {
     const operation = "kind" in input ? { ...input, id: crypto.randomUUID() } : input;
@@ -210,7 +231,7 @@ export function useLiveGraph(graphId: string | null, revision: number) {
       if (!graphId || !isCurrent()) return false;
       const { openedAccess, openedLiveSync } = store.getState().savedGraphs;
       if (!openedLiveSync || (openedAccess?.role !== "owner" && openedAccess?.role !== "editor")) return false;
-      const url = `${import.meta.env.VITE_API_URL}/graph-files/${encodeURIComponent(graphId)}/live-operations`;
+      const url = `${import.meta.env.VITE_API_URL}/graph-files/${encodeURIComponent(graphId)}/live-operations?history=1`;
       const send = () => axios.post<LiveOperation>(url, operation, { timeout: 10_000 });
       try {
         let response;
@@ -219,7 +240,7 @@ export function useLiveGraph(graphId: string | null, revision: number) {
           // При обрыве повторяем запрос с тем же UUID.
           response = await send();
         }
-        apply([response.data]);
+        apply([response.data], true);
         return isCurrent() === true;
       } catch (error) {
         if (isCurrent()) {
@@ -248,6 +269,7 @@ export function useLiveGraph(graphId: string | null, revision: number) {
     submit: graphId ? submit : undefined,
     report: graphId ? report : undefined,
     tasks,
+    cursors,
     participants: status === "ready" && presence?.graphId === graphId &&
       presence.loadSeq === loadSeq && presence.revision === revision ? presence.participants : undefined,
   };

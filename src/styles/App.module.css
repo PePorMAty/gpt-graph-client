@@ -66,3 +66,8 @@
 .pilotLock + .main {
   visibility: hidden;
 }
+
+.sessionLoading {
+  margin: 2rem auto;
+  text-align: center;
+}

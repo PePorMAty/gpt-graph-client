@@ -241,6 +241,7 @@ export type HistoryKind =
 
 export interface HistoryEntry {
   id: string;
+  author?: { userId: string; name: string };
   /** Время события (ISO). */
   at: string;
   kind: HistoryKind;

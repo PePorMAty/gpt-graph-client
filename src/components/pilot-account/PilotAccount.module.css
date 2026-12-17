@@ -56,3 +56,59 @@
 }
 .liveSetting p { color: var(--c-text-muted); font-size: var(--fs-sm); }
 .dialog .error { margin-top: 12px; color: var(--c-danger, #b42318); }
+
+.profile { width: min(96vw, 630px); }
+
+.profileCard {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 20px;
+  padding: 16px;
+  border-radius: 12px;
+  background: #edf3fd;
+}
+
+.identity, .profileDetails, .profileActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.identityText { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.identityText strong { font-size: 19px; }
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: #d7e5ff;
+  color: #1555c8;
+  font-size: 25px;
+  font-weight: 750;
+}
+
+.badge {
+  justify-self: start;
+  border: 1px solid #afc8f7;
+  border-radius: 12px;
+  padding: 2px 8px;
+  color: #144ca6;
+  font-size: 12px;
+}
+
+.profileDetails { margin: 0; font-size: 13px; align-items: flex-start; }
+.profileDetails div { min-width: 0; }
+.profileDetails dt { color: #4a5d77; }
+.profileDetails dd { margin: 3px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.profileActions { justify-content: flex-end; }
+
+.profileActions button {
+  padding: 8px 12px;
+  border: 1px solid var(--c-border, #d6deea);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.profileActions .primary { background: var(--c-brand); color: white; border-color: var(--c-brand); }
