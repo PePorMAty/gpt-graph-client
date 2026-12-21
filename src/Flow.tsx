@@ -242,6 +242,8 @@ function layoutShape(nodes: { id: string }[], edges: Edge[]): string {
 }
 
 export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = false, viewerGraph = false, active = true, submitLiveEdit, reportBuildActivity, remoteCursors }: FlowProps = {}) => {
+  const dragOrigins = useRef(new Map<string, XYPosition>());
+  const pendingPositions = useRef(new Map<string, XYPosition>());
   const [livePositions, setLivePositions] = useState<ReadonlyMap<string, XYPosition>>(() => new Map());
   const dispatch = useAppDispatch();
   const store = useStore<RootState>();
@@ -1853,6 +1855,8 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   // новом графе получил бы чужие название и описание.
   const loadSeq = useAppSelector((s) => s.graph.loadSeq);
   useEffect(() => {
+    dragOrigins.current.clear();
+    pendingPositions.current.clear();
     setLivePositions(new Map());
   }, [loadSeq, readOnly, submitLiveEdit]);
   const loadSeqRef = useRef(loadSeq);
@@ -2684,17 +2688,36 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       if (local.length) dispatch(onNodesChange(local));
       if (readOnly || !submitLiveEdit) return;
       const previews = new Map<string, XYPosition>();
-      const finished: { id: string; position: XYPosition }[] = [];
+      const finished: { id: string; position: XYPosition; expectedPosition: XYPosition }[] = [];
+      const origins = dragOrigins.current;
+      const pending = pendingPositions.current;
+      const nodes = store.getState().graph.data.nodes;
       for (const change of changes) {
         if (change.type !== "position" || !change.position) continue;
         const { id, position } = change;
         previews.set(id, position);
-        if (!change.dragging) finished.push({ id, position });
+        // Freeze the baseline across incoming WS updates. A rapid second drag
+        // starts from the preview of our previous queued move.
+        const expectedPosition = origins.get(id) ?? pending.get(id) ?? nodes.find(node => node.id === id)?.position;
+        if (!expectedPosition) {
+          previews.delete(id);
+          continue;
+        }
+        if (change.dragging) {
+          origins.set(id, expectedPosition);
+        } else {
+          origins.delete(id);
+          pending.set(id, position);
+          finished.push({ id, position, expectedPosition });
+        }
       }
       if (!previews.size) return;
       setLivePositions((current) => new Map([...current, ...previews]));
       if (finished.length) {
         void submitLiveEdit({ kind: "move_nodes", moves: finished }).then(() => {
+          for (const { id, position } of finished) {
+            if (pending.get(id) === position) pending.delete(id);
+          }
           setLivePositions((current) => {
             const next = new Map(current);
             for (const { id, position } of finished) {
@@ -2705,7 +2728,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         });
       }
     },
-    [dispatch, focusOn, pilotReadOnly, readOnly, submitLiveEdit],
+    [dispatch, focusOn, pilotReadOnly, readOnly, store, submitLiveEdit],
   );
 
   const handleEdgesChange = useCallback(
