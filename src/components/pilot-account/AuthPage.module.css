@@ -162,3 +162,5 @@
   .registration form { gap: 7px; }
   .registration h1, .registration .switch { margin-block: 6px; }
 }
+
+.invitation { margin: 0 0 16px; font-size: 14px; line-height: 1.45; color: #425570; }

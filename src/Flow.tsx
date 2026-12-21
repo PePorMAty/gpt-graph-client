@@ -3958,6 +3958,8 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       const node = nodesRef.current.find(({ id }) => id === nodeId);
       if (readOnly || !active || !node) throw new Error("Карточка недоступна для изменения.");
       const canvas = loadSeqRef.current;
+      const baseVersion = store.getState().savedGraphs.openedGraphVersion;
+      if (submitLiveEdit && !baseVersion) throw new Error("Дождитесь загрузки графа.");
       const expectedLabel = String(node.data?.label ?? "");
       const { data: result } = await dispatch(
         fetchProductCard({
@@ -3974,7 +3976,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       const { productCard, card_kind } = result;
       const label = node.type === "transformation" ? technologyNameFromCard(productCard) : null;
       const saved = await submitLiveEdit({
-        kind: "fill_card", nodeId, expectedLabel, card: productCard, cardKind: card_kind,
+        kind: "fill_card", nodeId, baseVersion: baseVersion!, expectedLabel, card: productCard, cardKind: card_kind,
         ...(label && { label }),
       });
       if (saved) return;
@@ -3988,7 +3990,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       }
       throw new Error(error);
     },
-    [active, dispatch, readOnly, submitLiveEdit],
+    [active, dispatch, readOnly, store, submitLiveEdit],
   );
 
   const handleBuildProductCard = useCallback((options?: Parameters<typeof buildProductCard>[1]) => {

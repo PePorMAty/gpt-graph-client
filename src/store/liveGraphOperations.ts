@@ -10,7 +10,7 @@ export type LiveNodeInput = {
   label?: string;
 };
 
-export type CardFields = Partial<Record<"label" | "description" | "aggregatedDescription", string>>;
+export type CardFields = Partial<Record<"label" | "description" | "aggregatedDescription" | "industry" | "mainPurpose", string>>;
 type Move = { id: string; position: XYPosition };
 
 export type BuildStage = "sources" | "aggregate" | "building" | "review" | "applying" | "done" | "error";
@@ -48,7 +48,7 @@ export type LiveRequest = LiveNodeInput | (Exclude<BasicChange, { kind: "move_no
   { kind: "move_nodes"; moves: (Move & { expectedPosition: XYPosition })[]; baseVersion?: never } | (CardEdit & { expectedFields: CardFields }) |
   { kind: "replace_step_alternatives"; anchorId: string; direction: BuildDirection; baseVersion: number;
     alternatives: { index: number; label: string; description: string; position: XYPosition }[] } |
-  { kind: "fill_card"; nodeId: string; expectedLabel: string; card: ProductCard; cardKind?: string; label?: string } |
+  { kind: "fill_card"; nodeId: string; baseVersion: number; expectedLabel: string; card: ProductCard; cardKind?: string; label?: string } |
   (GeneratedChange & { baseVersion: number; anchorId: string; relatedNodeIds: string[] }) | ({
   kind: "connect";
   viaTransformation?: boolean;

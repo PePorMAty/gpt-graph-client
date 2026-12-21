@@ -511,7 +511,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
             try {
               const outcome = await executeProposal(p, store, ctrl.signal, shared);
               // Only advance past a single acknowledged write from this answer.
-              if (shared && outcome.ok && ["add", "rename", "delete", "layout", "step"].includes(p.kind)) shared.version++;
+              if (shared && outcome.ok && ["add", "rename", "delete", "layout", "step", "describe", "fillcard"].includes(p.kind)) shared.version++;
               return outcome;
             } catch (e) {
               return { ok: false, text: `не вышло: ${e instanceof Error ? e.message : String(e)}` };
@@ -524,7 +524,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
             // Карточки многих узлов («для всех выделенных») — по FILLCARD_AT_ONCE
             // сразу: каждая — запрос к модели на десятки секунд, по одной 25
             // узлов заполнялись бы четверть часа.
-            if (p.kind === "fillcard") {
+            if (!shared && p.kind === "fillcard") {
               let j = i;
               while (j < list.length && list[j].kind === "fillcard") j++;
               const queue = list.slice(i, j).map((x, k) => [i + k, x] as const);
@@ -718,7 +718,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
             <p className={styles.hint}>
               {mode === "auto"
                 ? submitLiveEdit
-                  ? "Изменения видят все участники. Автопилот добавляет и переименовывает продукты, ищет источники и строит шаги. Удаление требует подтверждения."
+                  ? "Изменения видят все участники. Автопилот добавляет и переименовывает продукты, заполняет карточки, ищет источники и строит шаги. Удаление требует подтверждения."
                   : `Автопилот строит до ${MAX_AUTO_STEPS} шагов на сообщение. Удаление и объединение узлов нужно подтвердить. «Стоп» останавливает работу.`
                 : "Информационный режим отвечает на вопросы по графу и базе справочников."}
             </p>

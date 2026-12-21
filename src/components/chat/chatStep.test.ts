@@ -79,3 +79,16 @@ describe("совместный автопилот", () => {
     expect(store.dispatch).not.toHaveBeenCalled();
   });
 });
+
+it("публикует описание и ключевые поля общей карточки одной операцией", async () => {
+  const savedGraphs = { openedGraphId: "g", openedLiveSync: true, openedGraphVersion: 3, openedAccess: { role: "owner" } };
+  const graph = { loadSeq: 5, data: { nodes: [{ id: "n", data: { label: "А", description: "Было" } }] } };
+  const store = { getState: () => ({ graph, savedGraphs }), dispatch: vi.fn() } as unknown as AppStore;
+  const shared = { graphId: "g", loadSeq: 5, version: 3, submit: vi.fn(async () => true) };
+  const fields = { description: "Стало", mainPurpose: "Тест", industry: "Химия" };
+  const result = await executeProposal({ kind: "describe", nodeId: "n", label: "А", ...fields }, store, new AbortController().signal, shared);
+  expect(result.ok).toBe(true);
+  expect(shared.submit).toHaveBeenCalledWith({ kind: "edit_card", nodeId: "n", fields,
+    expectedFields: { description: "Было", mainPurpose: "", industry: "" } });
+  expect(store.dispatch).not.toHaveBeenCalled();
+});

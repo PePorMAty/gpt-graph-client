@@ -12,6 +12,8 @@ export type CardFieldConflict = {
 
 const fieldNames: Record<keyof CardFields, string> = {
   label: "Название",
+  industry: "Отрасль",
+  mainPurpose: "Основное назначение",
   description: "Описание",
   aggregatedDescription: "Обобщённое описание",
 };

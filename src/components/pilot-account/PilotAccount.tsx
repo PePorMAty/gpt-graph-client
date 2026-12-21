@@ -39,6 +39,7 @@ export function InviteForm({ graphId }: { graphId: string }) {
       </select></label>
       <button className={styles.primary} disabled={busy}>Создать приглашение</button>
       {link && <label>Одноразовая ссылка на 3 дня <input readOnly value={link} onFocus={(event) => event.currentTarget.select()} /></label>}
+      {link && !notified && <p role="status">Передайте ссылку лично получателю. Уведомление в сервисе не отправлено.</p>}
       {notified && <p role="status">Приглашение отправлено в уведомления участника.</p>}
       {status && <p role="alert">{status}</p>}
     </form>

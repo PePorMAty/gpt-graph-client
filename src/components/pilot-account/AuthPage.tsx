@@ -5,7 +5,7 @@ import { showToast } from "../toast/toastStore";
 import { LogoMark } from "../icons";
 import styles from "./AuthPage.module.css";
 
-type Icon = "mail" | "person" | "lock" | "office" | "eye" | "hidden" | "invite";
+type Icon = "mail" | "person" | "lock" | "office" | "eye" | "hidden";
 const paths: Record<Icon, ReactNode> = {
   mail: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></>,
   person: <><circle cx="12" cy="7" r="4" /><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2" /></>,
@@ -13,7 +13,6 @@ const paths: Record<Icon, ReactNode> = {
   office: <><rect x="5" y="3" width="14" height="18" rx="1" /><path d="M9 7h1m4 0h1m-6 4h1m4 0h1m-6 10v-6h6v6" /></>,
   eye: <><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12Z" /><circle cx="12" cy="12" r="2.5" /></>,
   hidden: <><path d="M2 12s4-6 10-6 10 6 10 6a17 17 0 0 1-3 3m-3 2c-1.2.6-2.5 1-4 1-6 0-10-6-10-6M3 3l18 18" /></>,
-  invite: <><circle cx="8" cy="15" r="4" /><path d="m11 12 9-9m-4 4 3 3m-5-1 3 3" /></>,
 };
 
 function FieldIcon({ icon }: { icon: Icon }) {
@@ -24,19 +23,7 @@ const invitePattern = /^[A-Za-z0-9_-]{43}$/;
 const formatEmail = (value: string) => value.trim().toLowerCase();
 export const formatProfileText = (value: string) => value.trim().replace(/\s+/g, " ");
 
-function getInvite(value: string) {
-  const input = value.trim();
-  if (invitePattern.test(input)) return input;
-  try {
-    const url = new URL(input);
-    const token = new URLSearchParams(url.hash.slice(1)).get("invite") ?? "";
-    return invitePattern.test(token) ? token : "";
-  } catch {
-    return "";
-  }
-}
-
-type FieldName = "email" | "name" | "password" | "confirmation" | "organization" | "invite";
+type FieldName = "email" | "name" | "password" | "confirmation" | "organization";
 type Issues = Partial<Record<FieldName, string>>;
 
 function Field({ name, label, icon, placeholder, type = "text", autoComplete, maxLength, error, format }: {
@@ -59,8 +46,8 @@ function Field({ name, label, icon, placeholder, type = "text", autoComplete, ma
         <FieldIcon icon={icon} />
         <input id={name} name={name} type={visible ? "text" : type} maxLength={maxLength}
           placeholder={placeholder} autoComplete={autoComplete} inputMode={type === "email" ? "email" : undefined}
-          autoCapitalize={type === "email" || name === "invite" ? "none" : undefined}
-          spellCheck={type === "email" || type === "password" || name === "invite" ? false : undefined}
+          autoCapitalize={type === "email" ? "none" : undefined}
+          spellCheck={type === "email" || type === "password" ? false : undefined}
           required={name !== "organization"} aria-invalid={Boolean(error)} aria-describedby={error ? `${name}-error` : undefined}
           onBlur={format ? (event) => { event.currentTarget.value = format(event.currentTarget.value); } : undefined} />
         {type === "password" && (
@@ -80,7 +67,7 @@ export function AuthPage() {
   const navigate = useNavigate();
   const page = pathname === "/login" ? "login" : pathname === "/register" ? "register" : "welcome";
   const register = page === "register";
-  const invite = getInvite(new URLSearchParams(hash.slice(1)).get("invite") ?? "");
+  const invite = new URLSearchParams(hash.slice(1)).get("invite") ?? "";
   const destination = new URLSearchParams(search).get("next") === "library" ? "/library" : "/";
   const [issues, setIssues] = useState<Issues>({});
   const [status, setStatus] = useState("");
@@ -98,14 +85,12 @@ export function AuthPage() {
     const name = formatProfileText(value("name"));
     const organization = formatProfileText(value("organization"));
     const password = value("password");
-    const token = invite || getInvite(value("invite"));
     const next: Issues = {};
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) next.email = "Введите email в формате name@example.ru.";
     if (register && !name) next.name = "Введите имя.";
     if (!password) next.password = "Введите пароль.";
     else if (register && password.length < 12) next.password = "Введите от 12 до 128 символов.";
     if (register && (!value("confirmation") || password !== value("confirmation"))) next.confirmation = "Повторите пароль из предыдущего поля.";
-    if (register && !invitePattern.test(token)) next.invite = "Вставьте ссылку или код приглашения.";
     setIssues(next);
     setStatus("");
     const firstError = Object.keys(next)[0];
@@ -115,9 +100,9 @@ export function AuthPage() {
     }
     setBusy(true);
     try {
-      await signIn({ email, password, ...(register ? { name, organization, invite: token } : {}) });
-      if (register) showToast("success", "Граф доступен в библиотеке");
-      navigate({ pathname: register || invite ? "/library" : destination, hash: register ? "" : hash }, { replace: true });
+      await signIn({ email, password, ...(register ? { name, organization } : {}) });
+      if (register) showToast("success", "Аккаунт создан");
+      navigate({ pathname: register || invite ? "/library" : destination, hash }, { replace: true });
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Не удалось выполнить запрос.");
     } finally {
@@ -139,6 +124,7 @@ export function AuthPage() {
       ) : (
         <section className={register ? `${styles.card} ${styles.registration}` : styles.card} aria-labelledby="account-form-title">
           <h1 id="account-form-title">{register ? "Регистрация аккаунта" : "Вход в аккаунт"}</h1>
+          {invitePattern.test(invite) && <p className={styles.invitation}>Используйте почту, на которую вас пригласили. Доступ к графу можно принять после входа.</p>}
           <form onSubmit={submit} noValidate onChange={(event) => {
             const name = (event.target as HTMLInputElement).name as FieldName;
             if (issues[name]) setIssues((previous) => ({ ...previous, [name]: undefined }));
@@ -155,7 +141,6 @@ export function AuthPage() {
                 autoComplete="new-password" maxLength={128} error={issues.confirmation} />
               <Field name="organization" label="Организация" icon="office" placeholder="Введите название организации"
                 autoComplete="organization" maxLength={160} error={issues.organization} format={formatProfileText} />
-              {!invite && <Field name="invite" label="Приглашение" icon="invite" placeholder="Вставьте ссылку или код" maxLength={512} error={issues.invite} />}
             </>}
             {status && <p className={styles.error} role="alert">{status}</p>}
             <button type="submit" className={styles.primary} disabled={busy}>

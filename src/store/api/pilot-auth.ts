@@ -117,7 +117,7 @@ export function initializePilotSession() {
   });
 }
 
-export function signIn(input: { email: string; password: string; name?: string; organization?: string; invite?: string }) {
+export function signIn(input: { email: string; password: string; name?: string; organization?: string }) {
   return withSessionLock(async () => {
     const { user } = await call<{ user: Account }>(input.name ? "register" : "login", input);
     setSession(user);

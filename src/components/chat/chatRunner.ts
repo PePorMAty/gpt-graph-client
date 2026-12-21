@@ -83,7 +83,7 @@ async function waitFor(test: () => boolean, ms: number, signal: AbortSignal): Pr
 }
 
 export const sharedKinds: ChatProposal["kind"][] = [
-  "add", "rename", "delete", "step", "sources", "show", "tech", "layout", "plan", "report",
+  "add", "rename", "delete", "step", "sources", "show", "tech", "layout", "plan", "report", "describe", "fillcard",
 ];
 
 export type SharedRound = {
@@ -137,6 +137,19 @@ export async function executeProposal(p: ChatProposal, store: AppStore, signal: 
           `удалены со связями: ${p.nodes.map(n => q(n.label)).join(", ")}`);
       case "layout":
         return result(requestLayout(signal), "общий граф разложен заново");
+      case "describe": {
+        const node = nodes().find(item => item.id === p.nodeId);
+        if (!node) return gone(p.label);
+        const fields = {
+          description: p.description,
+          ...(p.industry && { industry: p.industry }),
+          ...(p.mainPurpose && { mainPurpose: p.mainPurpose }),
+        };
+        const expectedFields = Object.fromEntries(Object.keys(fields).map(key => [key, String(node.data[key] ?? "")]));
+        return result(shared.submit({ kind: "edit_card", nodeId: p.nodeId, fields, expectedFields }),
+          `описание ${q(p.label)} записано`);
+      }
+      case "fillcard":
       case "sources":
       case "step":
       case "tech":
