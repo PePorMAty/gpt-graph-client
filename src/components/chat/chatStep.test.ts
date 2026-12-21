@@ -44,3 +44,38 @@ describe("результат шага автопилота", () => {
     expect(show).toHaveBeenCalledWith(["methionine", "process", "feed"], "down");
   });
 });
+
+describe("совместный автопилот", () => {
+  function sharedGraph() {
+    const savedGraphs = { openedGraphId: "graph", openedLiveSync: true, openedGraphVersion: 7, openedAccess: { role: "editor" } };
+    const graph = { loadSeq: 4, data: { nodes: [{ id: "n", type: "product", data: { label: "А" }, position: { x: 0, y: 0 } }] } };
+    const store = { getState: () => ({ graph, savedGraphs }), dispatch: vi.fn() } as unknown as AppStore;
+    const shared = { graphId: "graph", loadSeq: 4, version: 7, submit: vi.fn(async () => true) };
+    return { store, shared, savedGraphs, signal: new AbortController().signal };
+  }
+
+  it("добавление и переименование идут через сервер без локальной записи", async () => {
+    const { store, shared, signal } = sharedGraph();
+    await executeProposal({ kind: "add", id: "new", label: "Б" }, store, signal, shared);
+    expect(shared.submit).toHaveBeenCalledWith({ id: "new", type: "product", label: "Б", position: { x: 280, y: 0 }, baseVersion: 7 });
+    shared.submit.mockResolvedValue(false);
+    const result = await executeProposal({ kind: "rename", nodeId: "n", label: "А", newLabel: "В" }, store, signal, shared);
+    expect(result.ok).toBe(false);
+    expect(shared.submit).toHaveBeenLastCalledWith({ kind: "edit_card", nodeId: "n", expectedFields: { label: "А" }, fields: { label: "В" } });
+    expect(store.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("запрещает откат снимка, смену графа, устаревшее удаление и правки наблюдателя", async () => {
+    const { store, shared, savedGraphs, signal } = sharedGraph();
+    const remove = { kind: "delete", nodes: [{ id: "n", label: "А" }] } as const;
+    expect((await executeProposal({ kind: "undo" }, store, signal, shared)).ok).toBe(false);
+    for (const change of [{ graphId: "other" }, { version: 6 }, { loadSeq: 5 }]) {
+      expect((await executeProposal({ ...remove, nodes: [...remove.nodes] }, store, signal, { ...shared, ...change })).ok).toBe(false);
+    }
+    savedGraphs.openedAccess.role = "viewer";
+    expect((await executeProposal(proposal, store, signal, shared)).ok).toBe(false);
+    expect((await executeProposal(proposal, store, signal)).ok).toBe(false);
+    expect(shared.submit).not.toHaveBeenCalled();
+    expect(store.dispatch).not.toHaveBeenCalled();
+  });
+});

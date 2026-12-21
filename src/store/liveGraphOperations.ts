@@ -3,6 +3,7 @@ import type { CustomNode } from "../types";
 import type { BuildDirection, HistoryEntry, ProductCard } from "./types";
 
 export type LiveNodeInput = {
+  baseVersion?: number;
   id: string;
   type: "product" | "transformation";
   position: XYPosition;

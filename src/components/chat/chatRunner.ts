@@ -2,6 +2,7 @@
 //
 // Автопилот выполняет действия по очереди и возвращает итоги в разговор.
 
+import type { SubmitLiveEdit } from "../../store/liveGraphOperations";
 import type { Store } from "@reduxjs/toolkit";
 
 import type { AppDispatch, RootState } from "../../store/store";
@@ -81,11 +82,70 @@ async function waitFor(test: () => boolean, ms: number, signal: AbortSignal): Pr
   return test();
 }
 
-export async function executeProposal(p: ChatProposal, store: AppStore, signal: AbortSignal): Promise<ProposalOutcome> {
+export const sharedKinds: ChatProposal["kind"][] = [
+  "add", "rename", "delete", "step", "sources", "show", "tech", "layout", "plan", "report",
+];
+
+export type SharedRound = {
+  graphId: string;
+  loadSeq: number;
+  version: number;
+  submit: SubmitLiveEdit;
+};
+
+export async function executeProposal(p: ChatProposal, store: AppStore, signal: AbortSignal, shared?: SharedRound): Promise<ProposalOutcome> {
   signal.throwIfAborted();
   const nodes = () => store.getState().graph.data.nodes;
   const exists = (id: string) => nodes().some((n) => n.id === id);
   const gone = (label: string): ProposalOutcome => ({ ok: false, text: `узла ${q(label)} уже нет на графе` });
+
+  const { graph, savedGraphs } = store.getState();
+  if (shared || savedGraphs?.openedLiveSync) {
+    const role = savedGraphs?.openedAccess?.role;
+    if (!shared || !savedGraphs?.openedLiveSync || savedGraphs.openedGraphId !== shared.graphId ||
+        graph.loadSeq !== shared.loadSeq || savedGraphs.openedGraphVersion !== shared.version ||
+        (role !== "editor" && role !== "owner")) {
+      return { ok: false, text: "Граф или права изменились. Проверьте граф и повторите поручение." };
+    }
+    const result = async (accepted: Promise<boolean>, text: string) => await accepted
+      ? { ok: true, text }
+      : { ok: false, text: "Сервер не подтвердил изменение. Проверьте общий граф." };
+    const baseVersion = shared.version;
+    switch (p.kind) {
+      case "add": {
+        const label = p.label.trim();
+        if (!p.id || !label || nodes().some(n => n.id === p.id ||
+          (n.type === "product" && String(n.data.label).trim().toLowerCase() === label.toLowerCase()))) {
+          return { ok: false, text: "Продукт уже существует или не указан его идентификатор." };
+        }
+        const near = nodes().find(n => n.id === p.nearId);
+        if (p.nearId && !near) return gone(p.nearLabel ?? p.nearId);
+        const origin = near ?? nodes().reduce<(typeof graph.data.nodes)[number] | undefined>((right, n) =>
+          !right || right.position.x < n.position.x ? n : right, undefined);
+        const position = origin ? { x: origin.position.x + 280, y: origin.position.y } : { x: 0, y: 0 };
+        while (nodes().some(n => Math.abs(n.position.x - position.x) < 240 && Math.abs(n.position.y - position.y) < 90)) {
+          position.y += 100;
+        }
+        return result(shared.submit({ id: p.id, type: "product", label, position, baseVersion }), `добавлен продукт ${q(label)}`);
+      }
+      case "rename":
+        if (!exists(p.nodeId)) return gone(p.label);
+        return result(shared.submit({ kind: "edit_card", nodeId: p.nodeId, expectedFields: { label: p.label },
+          fields: { label: p.newLabel } }), `${q(p.label)} переименован в ${q(p.newLabel)}`);
+      case "delete":
+        return result(shared.submit({ kind: "remove_nodes", ids: p.nodes.map(n => n.id), baseVersion }),
+          `удалены со связями: ${p.nodes.map(n => q(n.label)).join(", ")}`);
+      case "layout":
+        return result(requestLayout(signal), "общий граф разложен заново");
+      case "sources":
+      case "step":
+      case "tech":
+      case "show":
+        break;
+      default:
+        return { ok: false, text: "Эта команда недоступна на совместном графе." };
+    }
+  }
 
   switch (p.kind) {
     case "show":

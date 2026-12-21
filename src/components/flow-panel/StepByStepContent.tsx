@@ -1257,7 +1257,9 @@ export const StepByStepContent: FC<StepByStepContentProps> = ({
           autoAccept={autoUntil === "add"}
           onAccept={async (filteredStep) => {
             const accepted = await onAcceptStep?.(undefined, filteredStep);
-            if (accepted !== false && autoUntil && autoStepActive()) {
+            if (accepted === false && autoUntil && autoStepActive()) {
+              finishAutoStep({ status: "failed", error: "Не удалось применить шаг. Проверьте изменения графа." });
+            } else if (autoUntil && autoStepActive()) {
               finishAutoStep({ status: "added", partial: aggregateSufficiency === "partial" });
             }
             return accepted;

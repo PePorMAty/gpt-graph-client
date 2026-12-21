@@ -58,7 +58,8 @@ import {
   saveConversation,
   type ChatMessage,
 } from "./chatStore";
-import { executeProposal, NOT_ACTIONS, UNDOABLE, type AppStore, type ProposalOutcome } from "./chatRunner";
+import type { SubmitLiveEdit } from "../../store/liveGraphOperations";
+import { sharedKinds, executeProposal, NOT_ACTIONS, UNDOABLE, type AppStore, type ProposalOutcome } from "./chatRunner";
 import { canUndo, forgetUndo, getUndoVersion, rememberBefore, subscribeUndo, takeBefore } from "./chatUndo";
 import { showNodes } from "./chatActions";
 import { graphProductHref, graphProductLinks } from "./graphProductLinks";
@@ -263,9 +264,10 @@ interface ChatPanelProps {
   onClose: () => void;
   selectedNodeId: string | null;
   readOnly?: boolean;
+  submitLiveEdit?: SubmitLiveEdit;
 }
 
-export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, readOnly = false }) => {
+export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, readOnly = false, submitLiveEdit }) => {
   const store = useStore<RootState>() as AppStore;
   const graphId = useAppSelector((s) => s.savedGraphs.openedGraphId);
   const graphUserId = useAppSelector((s) => s.savedGraphs.openedAccess?.userId);
@@ -283,7 +285,11 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
   });
   // Автопилот всё делает сам — на графе только для чтения его нет.
   const [chosenMode, setChosenMode] = useState<ChatMode>(loadChatMode);
-  const showAutopilot = isChatAutopilotEnabled();
+  const showAutopilot = !!submitLiveEdit || isChatAutopilotEnabled();
+  useEffect(() => {
+    if (submitLiveEdit) setChosenMode("info");
+    return () => { abortRef.current?.abort(); };
+  }, [graphId, submitLiveEdit]);
   const mode: ChatMode = readOnly || !showAutopilot ? "info" : chosenMode;
   const { config } = useAiConfig();
   // Модель чата — своя (chatStore.DEFAULT_CHAT_MODEL): провайдер общий с
@@ -325,7 +331,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
     stop();
     setLive([]);
     setChosenMode(next);
-    saveChatMode(next);
+    if (!submitLiveEdit) saveChatMode(next);
   };
   useEffect(() => {
     if (mode === "info") stop();
@@ -417,7 +423,12 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
           const history = historyFor(convo, runMode);
           show([...convo, ask]);
           setLive([]);
-          const { nodes, edges } = store.getState().graph.data;
+          const snapshot = store.getState();
+          const { nodes, edges } = snapshot.graph.data;
+          const shared = submitLiveEdit ? {
+            graphId: graphId ?? "", loadSeq: snapshot.graph.loadSeq,
+            version: snapshot.savedGraphs.openedGraphVersion ?? 0, submit: submitLiveEdit,
+          } : undefined;
           // Последние изменения графа (его история, новые сверху): «построй
           // дальше» модель продолжает от последнего шага.
           const recent = store
@@ -440,7 +451,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
                 history,
                 graph,
                 ...(graphId && { graphId }),
-                proposals: runMode === "auto" ? CHAT_PROPOSAL_KINDS : [],
+                proposals: runMode === "auto" ? (shared ? sharedKinds : CHAT_PROPOSAL_KINDS) : [],
                 mode: runMode,
                 ...(ask.auto ? { continuation: true, originalTask: message } : {}),
                 ...(config.provider ? { provider: config.provider } : {}),
@@ -496,9 +507,12 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
             }
             if (key) descriptions.add(key);
             attemptedAction = true;
-            if (UNDOABLE.includes(p.kind)) rememberBefore(reply.id, store.getState().graph.data);
+            if (!shared && UNDOABLE.includes(p.kind)) rememberBefore(reply.id, store.getState().graph.data);
             try {
-              return await executeProposal(p, store, ctrl.signal);
+              const outcome = await executeProposal(p, store, ctrl.signal, shared);
+              // Only advance past a single acknowledged write from this answer.
+              if (shared && outcome.ok && ["add", "rename", "delete", "layout", "step"].includes(p.kind)) shared.version++;
+              return outcome;
             } catch (e) {
               return { ok: false, text: `не вышло: ${e instanceof Error ? e.message : String(e)}` };
             }
@@ -554,6 +568,10 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
             }
             if (stopped()) break;
             record(i, outcome);
+            if (shared && !outcome.ok) {
+              needsEvidence = true;
+              break;
+            }
             if (outcome.needsEvidence) needsEvidence = true;
             i++;
           }
@@ -581,7 +599,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
         setBusy(false);
       }
     },
-    [graphId, graphName, mode, store, config.provider, chatModel],
+    [graphId, graphName, mode, store, config.provider, chatModel, submitLiveEdit],
   );
 
   const closeProposal = (msgId: string, index: number) =>
@@ -600,6 +618,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
       downloadReport(p.title, messagesRef.current.find((m) => m.id === msgId)?.content ?? "");
       return;
     }
+    if (submitLiveEdit) return;
     if (!proposalView(p).keep) closeProposal(msgId, index);
     if (UNDOABLE.includes(p.kind)) rememberBefore(msgId, store.getState().graph.data);
     const ctrl = new AbortController();
@@ -698,7 +717,9 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
             </p>
             <p className={styles.hint}>
               {mode === "auto"
-                ? `Автопилот строит до ${MAX_AUTO_STEPS} шагов на сообщение. Удаление и объединение узлов нужно подтвердить. «Стоп» останавливает работу.`
+                ? submitLiveEdit
+                  ? "Изменения видят все участники. Автопилот добавляет и переименовывает продукты, ищет источники и строит шаги. Удаление требует подтверждения."
+                  : `Автопилот строит до ${MAX_AUTO_STEPS} шагов на сообщение. Удаление и объединение узлов нужно подтвердить. «Стоп» останавливает работу.`
                 : "Информационный режим отвечает на вопросы по графу и базе справочников."}
             </p>
             {selectedLabel &&
@@ -735,6 +756,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
                 // Индекс — номер в ответе (closed хранит номера), поэтому
                 // незнакомое предложение пропускается здесь, а не фильтром.
                 if (m.closed?.includes(i) || !isKnownProposal(p)) return null;
+                if (submitLiveEdit && !NOT_ACTIONS.includes(p.kind) && !m.results?.[i] && autoMsgId !== m.id) return null;
                 const v = proposalView(p);
                 const why = "why" in p ? p.why : undefined;
                 const result = m.results?.[i];
@@ -779,7 +801,7 @@ export const ChatPanel: FC<ChatPanelProps> = memo(({ onClose, selectedNodeId, re
                   </div>
                 );
               })}
-              {mode === "auto" && canUndo(m.id) && !busy && (
+              {!submitLiveEdit && mode === "auto" && canUndo(m.id) && !busy && (
                 <button type="button" className={styles.undo} onClick={() => undoReply(m.id)}>
                   ↶ Отменить действия этого ответа
                 </button>

@@ -53,7 +53,7 @@ import { useAppSelector, useAppDispatch } from "./store/hooks";
 import { CardFieldConflictDialog, type CardFieldConflict } from "./components/flow-panel/CardFieldConflictDialog";
 import { FlowPanel } from "./components/flow-panel";
 import { PanelBuildView } from "./components/flow-panel/FlowPanel";
-import { getAutoStepSnapshot, subscribeAutoStep } from "./components/flow-panel/stepAutopilot";
+import { finishAutoStep, getAutoStepSnapshot, subscribeAutoStep } from "./components/flow-panel/stepAutopilot";
 import { Notification } from "./components/notification";
 import { ProductNode, TransformationNode } from "./components/nodes";
 
@@ -3350,7 +3350,15 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         sourcesPool[poolKey(productName, direction)]?.sources ?? [];
 
       const canvas = store.getState().graph.loadSeq;
-      if (await alternativeWrites.current.get(sliceKey) === false) return;
+      // The hidden wizard starts from a child effect. Let Flow register the
+      // alternatives from the same render before capturing the build version.
+      await Promise.resolve();
+      if (await alternativeWrites.current.get(sliceKey) === false) {
+        if (signal && getAutoStepSnapshot()?.signal === signal) {
+          finishAutoStep({ status: "failed", error: "Не удалось сохранить альтернативы. Проверьте ветку." });
+        }
+        return;
+      }
       const current = store.getState();
       if (signal?.aborted || canvas !== current.graph.loadSeq || current.sources.byNodeId[sliceKey]?.stepBuildStatus === "loading" ||
           !current.graph.data.nodes.some(({ id }) => id === nodeId)) return;
@@ -4248,7 +4256,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
           Живёт вне <ReactFlow>, чтобы её клики не доходили до полотна. */}
       {data.nodes.length > 0 && <CanvasMinimap nodes={baseFlowNodes} />}
       {chatOpen && chatAvailable && (
-        <ChatPanel onClose={closeChat} selectedNodeId={selectedNodeId} readOnly={readOnly || pilotGraph} />
+        <ChatPanel onClose={closeChat} selectedNodeId={selectedNodeId} readOnly={readOnly || (pilotGraph && !submitLiveEdit)} submitLiveEdit={submitLiveEdit} />
       )}
       {codesPick !== null && !codesModal && (
         <CodesPickBar
