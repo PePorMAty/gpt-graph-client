@@ -1004,6 +1004,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   /** Меню по правому клику на связи — удаление связи. */
   const [edgeMenu, setEdgeMenu] = useState<{
     edgeId: string;
+    baseVersion: number;
     x: number;
     y: number;
   } | null>(null);
@@ -1015,9 +1016,12 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     [bookmarks],
   );
   // Узлы, ожидающие подтверждения удаления (одна нода или группа выделенных).
-  const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(
-    null,
-  );
+  const structureVersion = useCallback(() => store.getState().savedGraphs.openedGraphVersion ?? 0, [store]);
+  const [pendingDelete, setPendingDelete] = useState<{ ids: string[]; baseVersion: number } | null>(null);
+  const pendingDeleteIds = pendingDelete?.ids;
+  const setPendingDeleteIds = useCallback((ids: string[] | null) => {
+    setPendingDelete(ids && { ids, baseVersion: structureVersion() });
+  }, [structureVersion]);
 
   // ===== Фокус-режим: вход/выход/навигация =====
 
@@ -1826,14 +1830,14 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       event.preventDefault();
       setContextMenu(null);
       setPaneMenu(null);
-      setEdgeMenu({ edgeId: edge.id, x: event.clientX, y: event.clientY });
+      setEdgeMenu({ edgeId: edge.id, baseVersion: structureVersion(), x: event.clientX, y: event.clientY });
     },
-    [],
+    [structureVersion],
   );
 
   const handleEdgeMenuDelete = useCallback(() => {
     if (!edgeMenu || readOnly) return;
-    if (submitLiveEdit) void submitLiveEdit({ kind: "remove_edge", edgeId: edgeMenu.edgeId });
+    if (submitLiveEdit) void submitLiveEdit({ kind: "remove_edge", edgeId: edgeMenu.edgeId, baseVersion: edgeMenu.baseVersion });
     else dispatch(removeEdge(edgeMenu.edgeId));
     setEdgeMenu(null);
   }, [edgeMenu, readOnly, submitLiveEdit, dispatch]);
@@ -1863,6 +1867,8 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   useEffect(() => {
     if (loadSeqRef.current === loadSeq) return;
     loadSeqRef.current = loadSeq;
+    setPendingDelete(null);
+    edgeReconnectSuccessful.current = true;
     layoutBackupRef.current = null;
     setContextMenu(null);
     setEdgeMenu(null);
@@ -1957,7 +1963,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         : [contextMenu.nodeId];
     setPendingDeleteIds(ids);
     setContextMenu(null);
-  }, [contextMenu, data.nodes]);
+  }, [contextMenu, data.nodes, setPendingDeleteIds]);
 
   // Из карточки продукта → открыть модалку «Получение преобразования между
   // продуктами» для выбранной ноды.
@@ -2234,7 +2240,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   const handleConfirmDelete = useCallback(() => {
     if (!pendingDeleteIds || pendingDeleteIds.length === 0 || readOnly) return;
     if (submitLiveEdit) {
-      void submitLiveEdit({ kind: "remove_nodes", ids: pendingDeleteIds });
+      void submitLiveEdit({ kind: "remove_nodes", ids: pendingDeleteIds, baseVersion: pendingDelete.baseVersion });
       setPendingDeleteIds(null);
       return;
     }
@@ -2255,7 +2261,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       setIsPanelOpen(false);
       resetSelectionAfterClose();
     }
-  }, [pendingDeleteIds, selectedNodeId, readOnly, submitLiveEdit, dispatch, resetSelectionAfterClose]);
+  }, [pendingDelete, pendingDeleteIds, setPendingDeleteIds, selectedNodeId, readOnly, submitLiveEdit, dispatch, resetSelectionAfterClose]);
 
   // Удаление выделенных нод клавишей Delete/Backspace (с подтверждением).
   // Игнорируем нажатия в полях ввода, чтобы не удалять ноды при правке текста.
@@ -2279,7 +2285,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, readOnly, data.nodes]);
+  }, [active, readOnly, data.nodes, setPendingDeleteIds]);
 
   // Сохранение изменённых полей узла (имя/описание).
   // Возвращает true, если что-то действительно было сохранено.
@@ -2846,14 +2852,16 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     [connectMenu, dispatch, toGraphPosition, connectFromMenu, productsOnly, submitLiveEdit],
   );
 
+  const reconnectVersion = useRef(0);
   const onReconnectStart = useCallback(() => {
+    reconnectVersion.current = structureVersion();
     edgeReconnectSuccessful.current = false;
-  }, []);
+  }, [structureVersion]);
 
   const handleReconnect: OnReconnect = useCallback(
     (oldEdge, newConnection) => {
       edgeReconnectSuccessful.current = true;
-      if (submitLiveEdit) void submitLiveEdit({ ...newConnection, kind: "connect", replaceEdgeId: oldEdge.id });
+      if (submitLiveEdit) void submitLiveEdit({ ...newConnection, kind: "connect", replaceEdgeId: oldEdge.id, baseVersion: reconnectVersion.current });
       else dispatch(onReconnect({ oldEdge, newConnection }));
     },
     [dispatch, submitLiveEdit],
@@ -2862,7 +2870,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   const onReconnectEnd = useCallback(
     (_: unknown, edge: Edge) => {
       if (!edgeReconnectSuccessful.current) {
-        if (submitLiveEdit) void submitLiveEdit({ kind: "remove_edge", edgeId: edge.id });
+        if (submitLiveEdit) void submitLiveEdit({ kind: "remove_edge", edgeId: edge.id, baseVersion: reconnectVersion.current });
         else dispatch(removeEdge(edge.id));
       }
       edgeReconnectSuccessful.current = true;
@@ -3334,7 +3342,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         sourcesPool[poolKey(productName, direction)]?.sources ?? [];
 
       const canvas = store.getState().graph.loadSeq;
-      await alternativeWrites.current.get(sliceKey);
+      if (await alternativeWrites.current.get(sliceKey) === false) return;
       const current = store.getState();
       if (signal?.aborted || canvas !== current.graph.loadSeq || current.sources.byNodeId[sliceKey]?.stepBuildStatus === "loading" ||
           !current.graph.data.nodes.some(({ id }) => id === nodeId)) return;

@@ -42,7 +42,7 @@ type BasicChange =
 
 type CardEdit = { kind: "edit_card"; nodeId: string; fields: CardFields };
 
-export type LiveRequest = LiveNodeInput | Exclude<BasicChange, { kind: "move_nodes" }> |
+export type LiveRequest = LiveNodeInput | (Exclude<BasicChange, { kind: "move_nodes" }> & { baseVersion: number }) |
   { kind: "move_nodes"; moves: Move[]; baseVersion: number } |
   { kind: "move_nodes"; moves: (Move & { expectedPosition: XYPosition })[]; baseVersion?: never } | (CardEdit & { expectedFields: CardFields }) |
   { kind: "replace_step_alternatives"; anchorId: string; direction: BuildDirection; baseVersion: number;
@@ -52,6 +52,7 @@ export type LiveRequest = LiveNodeInput | Exclude<BasicChange, { kind: "move_nod
   kind: "connect";
   viaTransformation?: boolean;
   replaceEdgeId?: string;
+  baseVersion?: number;
   newNode?: LiveNodeInput;
 } & Connection);
 
