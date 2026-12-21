@@ -2120,10 +2120,10 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
 
     const runKey = `transformation::${anchorId}`;
     const run = beginGraphBuild(runKey, anchorId, "transformation", "building", insertTrState.direction,
-      picked.map((neighbor) => neighbor.neighborNodeId).slice(0, 30));
+      picked.map((neighbor) => neighbor.neighborNodeId));
     setInsertTrState((s) => (s ? { ...s, loading: true, error: null, review: undefined } : s));
     try {
-      const result = await dispatch(
+      const running = dispatch(
         fetchTransformationsForNeighbors({
           anchorNodeId: anchorId,
           chain,
@@ -2132,7 +2132,12 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
             ? { customSystemPrompt: insertTrState.customSystemPrompt }
             : {}),
         }),
-      ).unwrap();
+      );
+      if (run) run.abort = () => {
+        running.abort();
+        setInsertTrState(s => s?.nodeId === anchorId ? null : s);
+      };
+      const result = await running.unwrap();
       if (loadSeqRef.current !== canvas) return;
 
       // Спрошенные пары «откуда → куда». Модель вправе перепутать стороны и
@@ -3113,6 +3118,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       // Держим ссылку на запрос, чтобы его можно было прервать кнопкой.
       // Ключ по продукту+направлению: параллельные поиски не мешают друг другу.
       const runKey = sourcesKey(nodeId, direction);
+      if (run) run.abort = running.abort;
       stepSourcesRequestsRef.current[runKey] = running;
       void running.then((result) => {
         if (stepSourcesRequestsRef.current[runKey] === running) {
@@ -3172,7 +3178,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       );
 
       const run = beginGraphBuild(sKey, nodeId, "step", "aggregate", direction);
-      void dispatch(
+      const running = dispatch(
         aggregateStepSources({
           nodeId: nodeId,
           productName,
@@ -3184,7 +3190,9 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
           ...(provider ? { provider } : {}),
           ...(model ? { model } : {}),
         }, { signal }),
-      ).then((result) => {
+      );
+      if (run) run.abort = running.abort;
+      void running.then((result) => {
         if (run) reportGraphBuild(run, aggregateStepSources.fulfilled.match(result) ? "review" : result.meta.aborted ? "clear" : "error");
       });
     },
@@ -3347,7 +3355,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       if (signal?.aborted || canvas !== current.graph.loadSeq || current.sources.byNodeId[sliceKey]?.stepBuildStatus === "loading" ||
           !current.graph.data.nodes.some(({ id }) => id === nodeId)) return;
       const run = beginGraphBuild(sKey, nodeId, "step", "building", direction);
-      void dispatch(
+      const running = dispatch(
         buildStep({
           sessionKey: sKey,
           nodeId: nodeId,
@@ -3359,7 +3367,9 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
           ...(provider ? { provider } : {}),
           ...(model ? { model } : {}),
         }, { signal }),
-      ).then((result) => {
+      );
+      if (run) run.abort = running.abort;
+      void running.then((result) => {
         if (run) reportGraphBuild(run, buildStep.fulfilled.match(result) ? "review" : result.meta.aborted ? "clear" : "error");
       });
     },
@@ -3764,7 +3774,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
             const poolSrcs =
               sourcesPool[poolKey(rootProductName, direction)]?.sources ?? [];
             const run = beginGraphBuild(altStepSKey, rootNodeId, "step", "building", direction, [altNodeId]);
-            void dispatch(
+            const running = dispatch(
               buildStep({
                 sessionKey: altStepSKey,
                 nodeId: rootNodeId,
@@ -3780,7 +3790,9 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
                 ...(provider ? { provider } : {}),
                 ...(model ? { model } : {}),
               }, { signal }),
-            ).then((result) => {
+            );
+            if (run) run.abort = running.abort;
+            void running.then((result) => {
               if (run) reportGraphBuild(run, buildStep.fulfilled.match(result) ? "review" : result.meta.aborted ? "clear" : "error");
             });
           };

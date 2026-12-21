@@ -1,7 +1,7 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useStore } from "react-redux";
 import type { RootState } from "../store/store";
-import { useAppDispatch } from "../store/hooks";
+import { useAppDispatch, useAppSelector } from "../store/hooks";
 import graphReducer, { acceptPendingStep, completeGeneratedStep, insertTransformationsForNeighbors } from "../store/slices/gptSlice";
 import type { BuildActivity, BuildStage, GeneratedChange, ReportBuildActivity, SubmitLiveEdit } from "../store/liveGraphOperations";
 import type { BuildDirection } from "../store/types";
@@ -15,6 +15,7 @@ type BuildRun = Omit<BuildActivity, "actorName"> & {
   version: number;
   loadSeq: number;
   applying?: boolean;
+  abort?: () => void;
 };
 
 function generatedPatch(before: GraphData, after: GraphData): GeneratedChange {
@@ -58,9 +59,26 @@ export function useGraphBuild(submit: SubmitLiveEdit | undefined, report: Report
   const announce = useCallback((run: BuildRun, stage: BuildStage | "clear") => {
     if (runs.current.get(run.key) !== run || !inGraph(run)) return;
     const { taskId, nodeId, kind, direction, relatedNodeIds } = run;
-    report?.({ taskId, nodeId, kind, direction, relatedNodeIds, stage });
-    if (stage === "clear" || stage === "done") runs.current.delete(run.key);
+    report?.({ taskId, nodeId, kind, direction, relatedNodeIds: relatedNodeIds?.slice(0, 30), stage });
+    if (stage === "clear" || stage === "done" || stage === "error") runs.current.delete(run.key);
   }, [inGraph, report]);
+
+  const nodes = useAppSelector(state => state.graph.data.nodes);
+  useEffect(() => {
+    if (!runs.current.size) return;
+    const ids = new Set(nodes.map(node => node.id));
+    for (const run of runs.current.values()) {
+      if (run.applying) continue;
+      if (!inGraph(run)) {
+        runs.current.delete(run.key);
+        run.abort?.();
+      } else if (!ids.has(run.nodeId) || run.relatedNodeIds?.some(id => !ids.has(id))) {
+        announce(run, "clear");
+        run.abort?.();
+        showToast("info", "Построение отменено. Один из узлов запроса удалён.");
+      }
+    }
+  }, [nodes, announce, inGraph]);
 
   const begin = useCallback((key: string, nodeId: string, kind: BuildActivity["kind"], stage: BuildStage,
     direction: BuildDirection, relatedNodeIds?: string[]) => {
@@ -92,7 +110,7 @@ export function useGraphBuild(submit: SubmitLiveEdit | undefined, report: Report
     if (run?.applying) return false;
     const before = store.getState();
     if (!run || run.stage !== "building" || !inGraph(run) ||
-        (expectedRun && expectedRun !== run) || before.savedGraphs.openedGraphVersion !== run.version) {
+        (expectedRun && expectedRun !== run)) {
       if (run && (!expectedRun || expectedRun === run)) announce(run, "error");
       showToast("error", "Граф или запрос изменились. Постройте результат заново для текущей версии.");
       return false;
@@ -121,6 +139,11 @@ export function useGraphBuild(submit: SubmitLiveEdit | undefined, report: Report
     };
 
     if (!patch.addedNodes.length && !patch.addedEdges.length) {
+      if (before.savedGraphs.openedGraphVersion !== run.version) {
+        announce(run, "error");
+        showToast("error", "Граф изменился. Проверьте ветку перед повторным построением.");
+        return false;
+      }
       if (step) completeStep();
       announce(run, "clear");
       return step;
@@ -128,7 +151,7 @@ export function useGraphBuild(submit: SubmitLiveEdit | undefined, report: Report
     run.applying = true;
     announce(run, "applying");
     try {
-      if (!await submit({ ...patch, baseVersion: run.version, anchorId: run.nodeId })) {
+      if (!await submit({ ...patch, baseVersion: run.version, anchorId: run.nodeId, relatedNodeIds: run.relatedNodeIds ?? [] })) {
         announce(run, "error");
         return false;
       }
