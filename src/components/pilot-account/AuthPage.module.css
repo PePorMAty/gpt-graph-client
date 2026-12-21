@@ -121,3 +121,44 @@
 @media (max-width: 440px) {
   .card { padding: 20px 16px; }
 }
+
+.page {
+  box-sizing: border-box;
+  height: 100dvh;
+  overflow: auto;
+  align-content: safe center;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.page:not(.welcome) {
+  padding: 18px 14px;
+  gap: 18px;
+  background: linear-gradient(180deg, #f3f7ff, #fff 62%);
+}
+
+.page:not(.welcome) .brand {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  font-size: 18px;
+}
+
+.page:not(.welcome) .brand svg { width: 44px; height: 44px; }
+.card { background: white; box-sizing: border-box; }
+.field, .input { min-width: 0; }
+.input { overflow: hidden; }
+.error, .fieldError { overflow-wrap: anywhere; }
+
+@media (min-width: 680px) {
+  .registration { width: min(100%, 656px); }
+  .registration form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
+  .registration .field:last-of-type:nth-of-type(odd),
+  .registration .error, .registration .primary { grid-column: 1 / -1; }
+}
+
+@media (max-width: 679px) and (max-height: 780px) {
+  .page:not(.welcome) { gap: 10px; padding-block: 10px; }
+  .registration { padding-block: 14px; }
+  .registration form { gap: 7px; }
+  .registration h1, .registration .switch { margin-block: 6px; }
+}

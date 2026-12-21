@@ -58,7 +58,7 @@ async function call<T>(route: string, body?: object): Promise<T> {
   });
   if (response.status === 204) return undefined as T;
   if (response.status >= 500) {
-    throw new AuthError("Сервис входа временно недоступен. Попробуйте ещё раз.", response.status);
+    throw new AuthError(`Сервис входа временно недоступен (HTTP ${response.status}). Попробуйте ещё раз.`, response.status);
   }
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new AuthError(data?.error || "Сервер не ответил на запрос входа.", response.status);

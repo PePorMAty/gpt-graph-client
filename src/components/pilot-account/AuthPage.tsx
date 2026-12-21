@@ -137,7 +137,7 @@ export function AuthPage() {
           <Link className={styles.secondary} to={linkTo("/register")}><FieldIcon icon="person" />Регистрация</Link>
         </nav>
       ) : (
-        <section className={styles.card} aria-labelledby="account-form-title">
+        <section className={register ? `${styles.card} ${styles.registration}` : styles.card} aria-labelledby="account-form-title">
           <h1 id="account-form-title">{register ? "Регистрация аккаунта" : "Вход в аккаунт"}</h1>
           <form onSubmit={submit} noValidate onChange={(event) => {
             const name = (event.target as HTMLInputElement).name as FieldName;
