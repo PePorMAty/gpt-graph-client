@@ -153,6 +153,7 @@ export const fetchStepSourcesV2 = createAsyncThunk<
   },
   {
     claim?: Promise<boolean>;
+    review?: (result: Partial<import("../liveGraphOperations").StepDraft>) => Promise<boolean> | undefined;
     nodeId: string;
     productName: string;
     direction: BuildDirection;
@@ -221,7 +222,10 @@ export const fetchStepSourcesV2 = createAsyncThunk<
         sources: res.data.sources ?? [],
       }),
     );
-    if (exhausted) {
+    // A fulfilled thunk can advance the chat wizard synchronously. Finish
+    // publishing this stage before Redux exposes it to the next effect.
+    if (args.review && !await args.review({})) return thunkApi.rejectWithValue("Не удалось сохранить этап поиска.");
+    if (exhausted && !args.review) {
       // #4: источники повторяются (добор не дал нового) → не ждём ручного клика
       // «Обобщить». НО не зацикливаемся (см. blocked ниже).
       const graph = thunkApi.getState().graph;
@@ -380,6 +384,7 @@ export const aggregateStepSources = createAsyncThunk<
   },
   {
     claim?: Promise<boolean>;
+    review?: (result: Partial<import("../liveGraphOperations").StepDraft>) => Promise<boolean> | undefined;
     nodeId: string;
     productName: string;
     direction: BuildDirection;
@@ -461,6 +466,10 @@ export const aggregateStepSources = createAsyncThunk<
     // пересоздавать её alt-ноду было бы дублем; новые альтернативы под
     // старые ключи не попадают.
 
+    thunkApi.signal.throwIfAborted();
+    if (args.review && !await args.review({ text: res.data.status === "needs-sources" ? "" : res.data.aggregated_markdown ?? "" })) {
+      return thunkApi.rejectWithValue("Не удалось сохранить обобщение.");
+    }
     if (res.data.status === "needs-sources") {
       return {
         nodeId: args.nodeId,
@@ -515,6 +524,7 @@ export const buildStep = createAsyncThunk<
     sessionKey: string;
     /** Продукт, от которого строится шаг. */
     claim?: Promise<boolean>;
+    review?: (result: Partial<import("../liveGraphOperations").StepDraft>) => Promise<boolean> | undefined;
     nodeId: string;
     /**
      * Чей статус построения показывать, если не продукта: альтернатива
@@ -588,12 +598,17 @@ export const buildStep = createAsyncThunk<
       );
     }
 
+    const step = await identifyStepProducts(res.data.step);
+    thunkApi.signal.throwIfAborted();
+    if (args.review && !await args.review({ text: args.techText, step, insufficientProducts: res.data.insufficientProducts ?? [] })) {
+      return thunkApi.rejectWithValue("Не удалось сохранить превью.");
+    }
     return {
       sessionKey: args.sessionKey,
       nodeId: args.nodeId,
       ...(args.statusNodeId ? { statusNodeId: args.statusNodeId } : {}),
       direction: args.direction,
-      step: await identifyStepProducts(res.data.step),
+      step,
       chain: res.data.chain ?? null,
       sourcesStatus: res.data.sourcesStatus ?? "sufficient",
       insufficientProducts: res.data.insufficientProducts ?? [],

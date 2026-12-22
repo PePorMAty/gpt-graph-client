@@ -3110,6 +3110,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       const running = dispatch(
         fetchStepSourcesV2({
           claim: run?.ready,
+          review: run ? result => reportGraphBuild(run, "review", result) : undefined,
           publishSources: submitLiveEdit,
           nodeId: nodeId,
           productName,
@@ -3134,7 +3135,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         if (stepSourcesRequestsRef.current[runKey] === running) {
           delete stepSourcesRequestsRef.current[runKey];
         }
-        if (run) reportGraphBuild(run, fetchStepSourcesV2.fulfilled.match(result) ? "review" : result.meta.aborted ? "clear" : "error");
+        if (run && fetchStepSourcesV2.rejected.match(result)) reportGraphBuild(run, result.meta.aborted ? "clear" : "error");
       });
     },
     [
@@ -3195,6 +3196,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       const running = dispatch(
         aggregateStepSources({
           claim: run?.ready,
+          review: run ? result => reportGraphBuild(run, "review", result) : undefined,
           nodeId: nodeId,
           productName,
           direction,
@@ -3208,9 +3210,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       );
       if (run) run.abort = running.abort;
       void running.then((result) => {
-        if (!run) return;
-        if (aggregateStepSources.fulfilled.match(result)) reportGraphBuild(run, "review", { text: result.payload.aggregatedText === "needs-sources" ? "" : result.payload.aggregatedText ?? "" });
-        else reportGraphBuild(run, result.meta.aborted ? "clear" : "error");
+        if (run && aggregateStepSources.rejected.match(result)) reportGraphBuild(run, result.meta.aborted ? "clear" : "error");
       });
     },
     [
@@ -3393,6 +3393,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       const running = dispatch(
         buildStep({
           claim: run?.ready,
+          review: run ? result => reportGraphBuild(run, "review", result) : undefined,
           sessionKey: sKey,
           nodeId: nodeId,
           productName,
@@ -3406,9 +3407,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       );
       if (run) run.abort = running.abort;
       void running.then((result) => {
-        if (!run) return;
-        if (buildStep.fulfilled.match(result)) reportGraphBuild(run, "review", { text: aggregated, step: result.payload.step, insufficientProducts: result.payload.insufficientProducts });
-        else reportGraphBuild(run, result.meta.aborted ? "clear" : "error");
+        if (run && buildStep.rejected.match(result)) reportGraphBuild(run, result.meta.aborted ? "clear" : "error");
       });
     },
     [
