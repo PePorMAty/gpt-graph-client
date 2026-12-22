@@ -1332,6 +1332,17 @@ const gptSlice = createSlice({
       session.pendingStep = null;
     },
 
+    restoreStepPreview(state, { payload }: PayloadAction<{
+      sessionKey: string; nodeId: string; step?: StepChainApiStep | null; insufficientProducts?: string[];
+    }>) {
+      const session = state.stepChainSessions[payload.sessionKey];
+      if (!session) return;
+      session.currentProductNodeId = payload.nodeId;
+      session.pendingStep = payload.step ? { ...payload.step, restoredPreview: true } : null;
+      session.insufficientProducts = payload.insufficientProducts ?? [];
+      session.status = payload.step ? "preview" : "idle";
+      session.error = null;
+    },
     setStepChainContinueProduct: (
       state,
       action: PayloadAction<{ sessionKey: string; productNodeId: string }>,
@@ -2332,6 +2343,7 @@ export const {
   restoreProductIds,
   setProducerForPid,
   popQueueHead,
+  restoreStepPreview,
   initStepChainSession,
   acceptPendingStep,
   rejectPendingStep,

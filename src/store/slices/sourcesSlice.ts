@@ -117,6 +117,15 @@ const sourcesSlice = createSlice({
       state.byNodeId[key] = state.byNodeId[key] ?? makeNodeState();
       state.byNodeId[key].buildMode = mode;
     },
+    restoreStepReview(state, { payload }: PayloadAction<{ nodeId: string; direction: BuildDirection; text: string; preview: boolean }>) {
+      const { nodeId, direction, text, preview } = payload;
+      const key = sourcesKey(nodeId, direction);
+      const s = state.byNodeId[key] ??= makeNodeState();
+      s.stepSourcesStatus = "succeeded";
+      s.stepAggregatedText = text || null;
+      s.stepAggregateStatus = text ? "succeeded" : "idle";
+      s.stepBuildStatus = preview ? "succeeded" : "idle";
+    },
     clearStepState: (
       state,
       action: PayloadAction<{ nodeId: string; direction: BuildDirection }>,
@@ -347,6 +356,7 @@ const sourcesSlice = createSlice({
 });
 
 export const {
+  restoreStepReview,
   clearNodeSources,
   setBuildMode,
   clearStepState,

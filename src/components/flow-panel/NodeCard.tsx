@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState, type FC } from "react";
+import { SharedSteps } from "../build-activity/StepReview";
+import { useContext, useEffect, useId, useMemo, useRef, useState, type FC } from "react";
 import { createPortal } from "react-dom";
 
 import type { DirectionTabProps, FlowPanelProps } from "./types";
@@ -144,6 +145,7 @@ export const NodeCard: FC<NodeCardProps> = ({
   const KIND_LABEL = { alt: "Альтернатива" } as const;
 
   const [tab, setTab] = useState<CardTab>("brief");
+  const shared = useContext(SharedSteps);
   const [buildOpen, setBuildOpen] = useState(false);
   const [descEditing, setDescEditing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -661,6 +663,11 @@ export const NodeCard: FC<NodeCardProps> = ({
                   ? `Построение альтернативы — «${value}»`
                   : `Построение — «${value}»`}
               </h3>
+              {!isAltNode && shared.tasks.filter(t => t.nodeId === nodeId && t.revision && t.stage === "review").map(t =>
+                <button key={t.taskId} type="button" className={styles.sharedReview} onClick={() => {
+                  setBuildOpen(false);
+                  shared.open(t.taskId);
+                }}>Общий мастер {t.direction === "up" ? "↑" : "↓"}</button>)}
               <button
                 type="button"
                 className={styles.iconBtn}

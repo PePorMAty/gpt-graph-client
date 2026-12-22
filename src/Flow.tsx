@@ -62,7 +62,9 @@ import { ProductNode, TransformationNode } from "./components/nodes";
 import { SaveGraphModal } from "./components/save-graph-modal";
 import { useSaveGraph } from "./hooks/useSaveGraph";
 import { useGraphBuild } from "./hooks/useGraphBuild";
-import type { CardFields, ReportBuildActivity, SubmitLiveEdit } from "./store/liveGraphOperations";
+import { StepReview } from "./components/build-activity/StepReview";
+import { openStepDraft } from "./components/chat/chatActions";
+import type { BuildActivity, CardFields, ReportBuildActivity, SubmitLiveEdit } from "./store/liveGraphOperations";
 import { layoutTree } from "./utils/layoutTree";
 import { centerTreeOnRoot } from "./utils/centerTreeOnRoot";
 import { findChainNodeIds } from "./utils/findChainNodeIds";
@@ -122,6 +124,7 @@ import {
   sourcesKey,
   clearStepState,
   resetStepBuild,
+  restoreStepReview,
   setStepAggregatedText,
 } from "./store/slices/sourcesSlice";
 import { buildChainLevel1, expandNextInQueue } from "./store/api/graph-api";
@@ -132,6 +135,7 @@ import {
   buildStep,
 } from "./store/api/step-chain-api";
 import {
+  restoreStepPreview,
   initStepChainSession,
   acceptPendingStep,
   rejectPendingStep,
@@ -232,6 +236,8 @@ interface FlowProps {
   viewerGraph?: boolean;
   active?: boolean;
   submitLiveEdit?: SubmitLiveEdit;
+  reviewTask?: BuildActivity;
+  closeReview?: () => void;
   reportBuildActivity?: ReportBuildActivity;
   remoteCursors?: Omit<ComponentProps<typeof RemoteCursors>, "selectedNodeId" | "focusOn">;
 }
@@ -243,13 +249,13 @@ function layoutShape(nodes: { id: string }[], edges: Edge[]): string {
   return `${ids}#${links}`;
 }
 
-export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = false, viewerGraph = false, active = true, submitLiveEdit, reportBuildActivity, remoteCursors }: FlowProps = {}) => {
+export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = false, viewerGraph = false, active = true, reviewTask, closeReview, submitLiveEdit, reportBuildActivity, remoteCursors }: FlowProps = {}) => {
   const dragOrigins = useRef(new Map<string, XYPosition>());
   const pendingPositions = useRef(new Map<string, XYPosition>());
   const [livePositions, setLivePositions] = useState<ReadonlyMap<string, XYPosition>>(() => new Map());
   const dispatch = useAppDispatch();
   const store = useStore<RootState>();
-  const { begin: beginGraphBuild, announce: reportGraphBuild, clear: clearGraphBuild, publish: publishGraphBuild } =
+  const { resume: resumeGraphBuild, begin: beginGraphBuild, announce: reportGraphBuild, clear: clearGraphBuild, publish: publishGraphBuild } =
     useGraphBuild(submitLiveEdit, reportBuildActivity);
   const {
     data,
@@ -3103,6 +3109,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       const run = beginGraphBuild(sKey, nodeId, "step", "sources", direction);
       const running = dispatch(
         fetchStepSourcesV2({
+          claim: run?.ready,
           publishSources: submitLiveEdit,
           nodeId: nodeId,
           productName,
@@ -3187,6 +3194,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       const run = beginGraphBuild(sKey, nodeId, "step", "aggregate", direction);
       const running = dispatch(
         aggregateStepSources({
+          claim: run?.ready,
           nodeId: nodeId,
           productName,
           direction,
@@ -3200,7 +3208,9 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       );
       if (run) run.abort = running.abort;
       void running.then((result) => {
-        if (run) reportGraphBuild(run, aggregateStepSources.fulfilled.match(result) ? "review" : result.meta.aborted ? "clear" : "error");
+        if (!run) return;
+        if (aggregateStepSources.fulfilled.match(result)) reportGraphBuild(run, "review", { text: result.payload.aggregatedText === "needs-sources" ? "" : result.payload.aggregatedText ?? "" });
+        else reportGraphBuild(run, result.meta.aborted ? "clear" : "error");
       });
     },
     [
@@ -3382,6 +3392,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       const run = beginGraphBuild(sKey, nodeId, "step", "building", direction);
       const running = dispatch(
         buildStep({
+          claim: run?.ready,
           sessionKey: sKey,
           nodeId: nodeId,
           productName,
@@ -3395,7 +3406,9 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       );
       if (run) run.abort = running.abort;
       void running.then((result) => {
-        if (run) reportGraphBuild(run, buildStep.fulfilled.match(result) ? "review" : result.meta.aborted ? "clear" : "error");
+        if (!run) return;
+        if (buildStep.fulfilled.match(result)) reportGraphBuild(run, "review", { text: aggregated, step: result.payload.step, insufficientProducts: result.payload.insufficientProducts });
+        else reportGraphBuild(run, result.meta.aborted ? "clear" : "error");
       });
     },
     [
@@ -4417,6 +4430,39 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
           })()}
           onClose={() => setContextMenu(null)}
         />
+      )}
+      {active && reviewTask?.direction && closeReview && reportBuildActivity && openedGraphId && (
+        <StepReview key={reviewTask.taskId} task={reviewTask} graphId={openedGraphId}
+          me={remoteCursors?.currentUserId} participants={remoteCursors?.participants ?? []} close={closeReview}
+          sources={sourcesPool[poolKey(String(data.nodes.find(n => n.id === reviewTask.nodeId)?.data.label ?? ""), reviewTask.direction)]?.sources ?? []}
+          cancel={async () => {
+            const { nodeId, direction, taskId } = reviewTask;
+            if (!direction) return false;
+            const ok = await reportBuildActivity({ taskId, nodeId, direction, kind: "step", shared: true, stage: "clear" });
+            if (ok && store.getState().graph.loadSeq === loadSeq) dispatch(clearStepState({ nodeId, direction }));
+            return ok;
+          }}
+          resume={draft => {
+            const { nodeId, direction } = reviewTask;
+            if (readOnly || !direction) return;
+            const label = String(data.nodes.find(n => n.id === nodeId)?.data.label ?? "");
+            const key = sourcesKey(nodeId, direction);
+            const branch = branchKey(data, nodeId, direction);
+            if (label !== draft.label || (draft.step && branch !== draft.branch)) {
+              showToast("error", "Ветка изменилась. Завершите черновик и проверьте продукт.");
+              return;
+            }
+            const sessionKey = ensureStepSession(direction, nodeId);
+            if (!sessionKey) return;
+            resumeGraphBuild(reviewTask, draft);
+            aggregateBranches.current.set(key, branch);
+            altTextSeen.current.set(key, draft.text);
+            dispatch(clearStepState({ nodeId, direction }));
+            dispatch(restoreStepReview({ nodeId, direction, text: draft.text, preview: !!draft.step }));
+            dispatch(restoreStepPreview({ sessionKey, nodeId, step: draft.step, insufficientProducts: draft.insufficientProducts }));
+            closeReview();
+            openStepDraft(nodeId, label, direction);
+          }} />
       )}
       {/* Автопилот чата: мастер шага без окна — скрытым, у узла задания;
           ход виден в чате. Щелчки по другим узлам его не трогают; узел

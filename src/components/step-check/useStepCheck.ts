@@ -23,12 +23,14 @@ export function useStepCheck(
 ): { state: StepCheckState | null; retry: () => void } {
   const key = step.transformation.id;
   const [attempt, setAttempt] = useState(0);
+  const manual = !!step.restoredPreview && attempt === 0 && !cache.has(key);
   const tag = `${key}#${attempt}`;
   // Ответ помечен запросом, для которого пришёл: другой шаг или повтор —
   // снова «проверяем», без сброса состояния в эффекте.
   const [done, setDone] = useState<{ tag: string; state: StepCheckState | null } | null>(null);
 
   useEffect(() => {
+    if (manual) return;
     let alive = true;
     let pending = cache.get(key);
     if (!pending) {
@@ -53,10 +55,10 @@ export function useStepCheck(
     return () => {
       alive = false;
     };
-  }, [key, tag, step, anchor, direction]);
+  }, [key, tag, step, anchor, direction, manual]);
 
   return {
-    state: done?.tag === tag ? done.state : { status: "loading" },
+    state: manual ? null : done?.tag === tag ? done.state : { status: "loading" },
     retry: () => setAttempt((n) => n + 1),
   };
 }

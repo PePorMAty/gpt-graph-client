@@ -400,6 +400,11 @@ export const StepPreviewModal: FC<StepPreviewModalProps> = ({
 
         {/* Проверка моделью — над шагом: ошибку в названиях видно до того,
             как человек начнёт разбирать продукты. */}
+        {step.restoredPreview && !check.state && (
+          <button type="button" className={styles.retryBtn} onClick={check.retry}>
+            Проверить шаг через GPT (новый запрос)
+          </button>
+        )}
         {check.state && (
           <StepCheckNotice
             state={check.state}

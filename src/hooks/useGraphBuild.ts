@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef } from "react";
+import { SharedSteps } from "../components/build-activity/StepReview";
+import { clearStepState } from "../store/slices/sourcesSlice";
+import { useContext, useCallback, useEffect, useRef } from "react";
 import { useStore } from "react-redux";
 import type { RootState } from "../store/store";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
-import graphReducer, { acceptPendingStep, completeGeneratedStep, insertTransformationsForNeighbors } from "../store/slices/gptSlice";
-import type { BuildActivity, BuildStage, GeneratedChange, ReportBuildActivity, SubmitLiveEdit } from "../store/liveGraphOperations";
+import graphReducer, { rejectPendingStep, acceptPendingStep, completeGeneratedStep, insertTransformationsForNeighbors } from "../store/slices/gptSlice";
+import { branchKey } from "../utils/sharedStep";
+import type { StepDraft, BuildActivity, BuildStage, GeneratedChange, ReportBuildActivity, SubmitLiveEdit } from "../store/liveGraphOperations";
 import type { BuildDirection } from "../store/types";
 import { showToast } from "../components/toast/toastStore";
 
@@ -14,6 +17,9 @@ type BuildRun = Omit<BuildActivity, "actorName"> & {
   graphId: string;
   version: number;
   loadSeq: number;
+  ready?: Promise<boolean>;
+  branch?: string;
+  label?: string;
   applying?: boolean;
   abort?: () => void;
 };
@@ -56,12 +62,33 @@ export function useGraphBuild(submit: SubmitLiveEdit | undefined, report: Report
     return state.savedGraphs.openedGraphId === run.graphId && state.graph.loadSeq === run.loadSeq;
   }, [store]);
 
-  const announce = useCallback((run: BuildRun, stage: BuildStage | "clear") => {
+  const announce = useCallback((run: BuildRun, stage: BuildStage | "clear", result?: Partial<StepDraft>) => {
     if (runs.current.get(run.key) !== run || !inGraph(run)) return;
     const { taskId, nodeId, kind, direction, relatedNodeIds } = run;
-    report?.({ taskId, nodeId, kind, direction, relatedNodeIds: relatedNodeIds?.slice(0, 30), stage });
+    const shared = kind === "step" && !relatedNodeIds?.length;
+    const draft = shared && stage === "review" ? {
+      label: run.label!, branch: run.branch!, version: run.version, text: "", ...result,
+    } : undefined;
+    const sent = report?.({ taskId, nodeId, kind, direction, relatedNodeIds: relatedNodeIds?.slice(0, 30), stage, shared, draft });
     if (stage === "clear" || stage === "done" || stage === "error") runs.current.delete(run.key);
+    return sent;
   }, [inGraph, report]);
+
+  const { tasks } = useContext(SharedSteps);
+  const userId = useAppSelector(s => s.savedGraphs.openedAccess?.userId);
+  useEffect(() => {
+    if (!userId) return;
+    for (const task of tasks) {
+      if (!task.actorId || task.actorId === userId || !task.direction) continue;
+      const key = `step::${task.nodeId}::${task.direction}`;
+      const run = runs.current.get(key);
+      if (run?.taskId !== task.taskId || !inGraph(run)) continue;
+      runs.current.delete(key);
+      dispatch(rejectPendingStep(key));
+      dispatch(clearStepState({ nodeId: task.nodeId, direction: task.direction }));
+      showToast("info", `Построение продолжает ${task.actorName}.`);
+    }
+  }, [tasks, userId, dispatch, inGraph]);
 
   const nodes = useAppSelector(state => state.graph.data.nodes);
   useEffect(() => {
@@ -92,9 +119,25 @@ export function useGraphBuild(submit: SubmitLiveEdit | undefined, report: Report
       taskId: existing && inGraph(existing) ? existing.taskId : crypto.randomUUID(),
     };
     runs.current.set(key, run);
-    announce(run, stage);
+    if (kind === "step" && !relatedNodeIds?.length) {
+      run.label = String(graph.data.nodes.find(n => n.id === nodeId)?.data.label ?? "");
+      run.branch = branchKey(graph.data, nodeId, direction);
+      run.ready = announce(run, stage)?.then(ok => {
+        if (!ok && runs.current.get(key) === run) runs.current.delete(key);
+        return ok && runs.current.get(key) === run && inGraph(run);
+      });
+    } else announce(run, stage);
     return run;
   }, [announce, inGraph, report, store]);
+
+  const resume = useCallback((task: BuildActivity, draft: StepDraft) => {
+    const { savedGraphs, graph } = store.getState();
+    if (!savedGraphs.openedGraphId || !task.direction) return;
+    const key = `step::${task.nodeId}::${task.direction}`;
+    runs.current.set(key, { ...task, key, graphId: savedGraphs.openedGraphId, loadSeq: graph.loadSeq,
+      stage: draft.step ? "building" : draft.text ? "aggregate" : "sources", version: draft.version,
+      branch: draft.branch, label: draft.label });
+  }, [store]);
 
   const clear = useCallback((key: string) => {
     const run = runs.current.get(key);
@@ -149,9 +192,11 @@ export function useGraphBuild(submit: SubmitLiveEdit | undefined, report: Report
       return step;
     }
     run.applying = true;
-    announce(run, "applying");
+    const shared = step && !run.relatedNodeIds?.length;
     try {
-      if (!await submit({ ...patch, baseVersion: run.version, anchorId: run.nodeId, relatedNodeIds: run.relatedNodeIds ?? [] })) {
+      const applying = announce(run, "applying");
+      if (shared && !await applying) return false;
+      if (!await submit({ ...patch, ...(shared && { stepTaskId: run.taskId }), baseVersion: run.version, anchorId: run.nodeId, relatedNodeIds: run.relatedNodeIds ?? [] })) {
         announce(run, "error");
         return false;
       }
@@ -164,5 +209,5 @@ export function useGraphBuild(submit: SubmitLiveEdit | undefined, report: Report
     }
   }, [announce, dispatch, inGraph, store, submit]);
 
-  return { begin, announce, clear, publish };
+  return { begin, announce, clear, publish, resume };
 }

@@ -152,6 +152,7 @@ export const fetchStepSourcesV2 = createAsyncThunk<
     dropped: DroppedSource[];
   },
   {
+    claim?: Promise<boolean>;
     nodeId: string;
     productName: string;
     direction: BuildDirection;
@@ -167,6 +168,8 @@ export const fetchStepSourcesV2 = createAsyncThunk<
   { state: RootState; rejectValue: string }
 >("stepBuild/fetchSources", async (args, thunkApi) => {
   try {
+    if (args.claim && !await args.claim) return thunkApi.rejectWithValue("Этот шаг уже ведёт другой участник или связь прервана. Откройте общий мастер в строке запросов.");
+    thunkApi.signal.throwIfAborted();
     const res = await axios.post<SourcesSearchResponse>(
       `${import.meta.env.VITE_API_URL}/graphs/gpt/step/sources`,
       {
@@ -376,6 +379,7 @@ export const aggregateStepSources = createAsyncThunk<
     insufficientProducts: string[];
   },
   {
+    claim?: Promise<boolean>;
     nodeId: string;
     productName: string;
     direction: BuildDirection;
@@ -396,6 +400,8 @@ export const aggregateStepSources = createAsyncThunk<
     return thunkApi.rejectWithValue(NO_SOURCE_TEXT_HINT);
   }
   try {
+    if (args.claim && !await args.claim) return thunkApi.rejectWithValue("Этот шаг уже ведёт другой участник или связь прервана. Откройте общий мастер в строке запросов.");
+    thunkApi.signal.throwIfAborted();
     // Список всех product-нод графа: aggregate должен избегать их в качестве
     // НОВЫХ выходов шага (иначе модель повторяет уже построенный продукт).
     const state = thunkApi.getState().graph;
@@ -508,6 +514,7 @@ export const buildStep = createAsyncThunk<
   {
     sessionKey: string;
     /** Продукт, от которого строится шаг. */
+    claim?: Promise<boolean>;
     nodeId: string;
     /**
      * Чей статус построения показывать, если не продукта: альтернатива
@@ -526,6 +533,8 @@ export const buildStep = createAsyncThunk<
   { state: RootState; rejectValue: string }
 >("stepBuild/build", async (args, thunkApi) => {
   try {
+    if (args.claim && !await args.claim) return thunkApi.rejectWithValue("Этот шаг уже ведёт другой участник или связь прервана. Откройте общий мастер в строке запросов.");
+    thunkApi.signal.throwIfAborted();
     const state = thunkApi.getState().graph;
 
     const existingProducts = state.data.nodes

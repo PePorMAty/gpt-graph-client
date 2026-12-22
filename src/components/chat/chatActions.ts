@@ -54,6 +54,11 @@ export function requestAutoFocus(nodeId: string, label: string, direction: "up" 
   window.dispatchEvent(new CustomEvent(CHAT_AUTO_FOCUS, { detail: { nodeId } }));
 }
 
+export function openStepDraft(nodeId: string, label: string, direction: "up" | "down") {
+  rememberBuildDirection(label, direction);
+  openCard(nodeId, { kind: "step", direction });
+}
+
 /** Открыть карточку узла на вкладке «Технологическое описание» или «Материальный баланс». */
 export function requestCardTab(nodeId: string, tab: "tech" | "balance"): void {
   openCard(nodeId, { kind: "tab", tab });

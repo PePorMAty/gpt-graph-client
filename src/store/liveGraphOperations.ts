@@ -14,7 +14,18 @@ export type CardFields = Partial<Record<"label" | "description" | "aggregatedDes
 type Move = { id: string; position: XYPosition };
 
 export type BuildStage = "sources" | "aggregate" | "building" | "review" | "applying" | "done" | "error";
+export type StepDraft = {
+  label: string;
+  version: number;
+  branch: string;
+  text: string;
+  step?: import("./types").StepChainApiStep | null;
+  insufficientProducts?: string[];
+};
 export type BuildActivity = {
+  actorId?: string;
+  revision?: number;
+  result?: "sources" | "summary" | "preview" | null;
   taskId: string;
   nodeId: string;
   kind: "step" | "transformation";
@@ -23,7 +34,7 @@ export type BuildActivity = {
   stage: BuildStage;
   actorName: string;
 };
-export type ReportBuildActivity = (activity: Omit<BuildActivity, "actorName" | "stage"> & { stage: BuildStage | "clear" }) => void;
+export type ReportBuildActivity = (activity: Omit<BuildActivity, "actorName" | "stage"> & { stage: BuildStage | "clear"; shared?: boolean; draft?: StepDraft }) => Promise<boolean>;
 
 export type LiveParticipant = { userId: string; name: string; role: "owner" | "editor" | "viewer" };
 
@@ -51,7 +62,7 @@ export type LiveRequest =
   { kind: "replace_step_alternatives"; anchorId: string; direction: BuildDirection; baseVersion: number;
     alternatives: { index: number; label: string; description: string; position: XYPosition }[] } |
   { kind: "fill_card"; nodeId: string; baseVersion: number; expectedLabel: string; card: ProductCard; cardKind?: string; label?: string } |
-  (GeneratedChange & { baseVersion: number; anchorId: string; relatedNodeIds: string[] }) | ({
+  (GeneratedChange & { stepTaskId?: string; baseVersion: number; anchorId: string; relatedNodeIds: string[] }) | ({
   kind: "connect";
   viaTransformation?: boolean;
   replaceEdgeId?: string;

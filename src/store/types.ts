@@ -457,6 +457,8 @@ export type StepProduct = {
 };
 
 export type StepChainApiStep = {
+  /** Превью восстановлено из общего черновика. Повторная проверка только по кнопке. */
+  restoredPreview?: boolean;
   transformation: {
     id: string;
     name: string;

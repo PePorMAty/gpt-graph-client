@@ -400,14 +400,22 @@ export function useLiveGraph(graphId: string | null, revision: number) {
   }, [graphId, isCurrent, store]);
 
   const report: ReportBuildActivity = useCallback((task) => {
-    if (!graphId) return;
-    pendingActivity.current = pendingActivity.current.then(async () => {
+    if (!graphId) return Promise.resolve(false);
+    const queued = pendingActivity.current.then(async () => {
       const { savedGraphs, graph } = store.getState();
-      if (savedGraphs.openedGraphId !== graphId || graph.loadSeq !== loadSeq || getPilotSession().revision !== revision) return;
+      if (savedGraphs.openedGraphId !== graphId || graph.loadSeq !== loadSeq || getPilotSession().revision !== revision) return false;
       const url = `${import.meta.env.VITE_API_URL}/graph-files/${encodeURIComponent(graphId)}/live-build-activity`;
-      await axios.post(url, task, { timeout: 5000 }).catch(() => undefined);
+      try {
+        await axios.post(url, task, { timeout: 10000 });
+        return isCurrent();
+      } catch {
+        if (task.shared && isCurrent() && task.stage !== "clear") showToast("error", "Не удалось обновить общий шаг. Проверьте подключение и кто ведёт построение.");
+        return false;
+      }
     });
-  }, [graphId, loadSeq, revision, store]);
+    pendingActivity.current = queued;
+    return queued;
+  }, [graphId, loadSeq, revision, store, isCurrent]);
 
   return {
     status: graphId ? status : undefined,

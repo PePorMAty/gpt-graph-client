@@ -1040,3 +1040,13 @@
   overflow-y: auto;
   padding: var(--s-5);
 }
+
+.sharedReview {
+  padding: 6px 10px;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: 8px;
+  color: var(--c-brand);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}

@@ -23,6 +23,7 @@ import { loadGraphFromFile } from "./store/slices/gptSlice";
 import { clearLibrary, clearOpenedGraph, setOpenedAccess, setOpenedLiveSync } from "./store/slices/savedGraphSlice";
 import { useCanvasSession } from "./hooks/useCanvasSession";
 import { useLiveGraph } from "./hooks/useLiveGraph";
+import { SharedSteps } from "./components/build-activity/StepReview";
 import { BuildActivityList } from "./components/build-activity/BuildActivityList";
 
 import styles from "./styles/App.module.css";
@@ -42,6 +43,7 @@ function Workspace() {
   const isGraphScreen = location.pathname === "/";
 
   const [section, setSection] = useState<RailSection>("graph");
+  const [reviewId, setReviewId] = useState<string | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [accessGraphId, setAccessGraphId] = useState<string | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -199,9 +201,12 @@ function Workspace() {
         >
           {/* При переходах в библиотеку сохраняем полотно и положение камеры. */}
           <div className={`${styles.canvasLayer} ${isGraphScreen ? "" : styles.hiddenCanvas}`} inert={!isGraphScreen}>
+            <SharedSteps.Provider value={{ tasks: live.tasks, open: setReviewId }}>
             <Flow active={isGraphScreen && graphAllowed} pilotGraph={pilotCopy || openedLiveSync} pilotReadOnly={graphReadOnly}
               remoteCursors={live.participants && { channel: live.cursors, participants: live.participants, currentUserId: auth.user?.id }}
+              reviewTask={live.tasks.find(t => t.taskId === reviewId)} closeReview={() => setReviewId(null)}
               viewerGraph={viewerGraph} submitLiveEdit={live.submit} reportBuildActivity={live.report} />
+            </SharedSteps.Provider>
           </div>
 
           {panelOpen && panelSection && (
@@ -224,7 +229,7 @@ function Workspace() {
         </div>
       </div>
 
-      {showBuildActivity && <BuildActivityList tasks={live.tasks} />}
+      {showBuildActivity && <BuildActivityList tasks={live.tasks} open={setReviewId} />}
       {isGraphScreen && graphAllowed && <StatusBar liveStatus={live.status} liveSaving={live.saving} resolveLiveConflict={live.resolveConflict} />}
 
       {!hasSavedGraph && <ShareGraphModal isOpen={shareOpen} onClose={() => setShareOpen(false)} />}
