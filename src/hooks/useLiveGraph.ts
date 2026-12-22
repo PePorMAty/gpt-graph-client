@@ -10,7 +10,7 @@ import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { loadSavedGraph } from "../store/api/saved-graph-api";
 import { putSavedGraphOnCanvas } from "../store/openSavedGraph";
 import { getPilotSession, refreshPilotSession } from "../store/api/pilot-auth";
-import { appendLiveNodes, applyGeneratedChange, applyLiveConnection, onNodesChange, refreshLiveLeaves, removeEdge, removeNodes, restoreMaterialBalances, updateNodeData } from "../store/slices/gptSlice";
+import { receiveSharedSources, appendLiveNodes, applyGeneratedChange, applyLiveConnection, onNodesChange, refreshLiveLeaves, removeEdge, removeNodes, restoreMaterialBalances, updateNodeData } from "../store/slices/gptSlice";
 import { fetchMaterialBalances } from "../store/api/graph-extras-api";
 import { whenMaterialBalancesRestored } from "../store/graphExtras";
 import { isBalanceWritePending } from "../store/middleware/graphExtrasMiddleware";
@@ -90,6 +90,9 @@ export function useLiveGraph(graphId: string | null, revision: number) {
           break;
         case "move_nodes":
           edit(onNodesChange(change.moves.map(({ id, position }) => ({ type: "position", id, position }))));
+          break;
+        case "share_sources":
+          edit(receiveSharedSources(change));
           break;
         case "edit_card":
         case "fill_card":
@@ -262,6 +265,7 @@ export function useLiveGraph(graphId: string | null, revision: number) {
         url.searchParams.set("after", String(openedGraphVersion));
         url.searchParams.set("protocol", "4");
         url.searchParams.set("cursors", "1");
+        url.searchParams.set("sources", "1");
         streamReady = false;
         const connection = new WebSocket(url);
         socket = connection;

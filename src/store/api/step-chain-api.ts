@@ -1,6 +1,7 @@
 // src/store/api/step-chain-api.ts
 import { createAsyncThunk } from "@reduxjs/toolkit";
 import axios from "axios";
+import type { SubmitLiveEdit } from "../liveGraphOperations";
 import type { RootState } from "../store";
 import type {
   BuildDirection,
@@ -21,6 +22,11 @@ import { getAncestorProductLabels } from "../../utils/graphReachability";
 import { identifyStepProducts } from "../../utils/resolveProductIds";
 import { buildStepChainContext } from "../../utils/stepChainContext";
 import { serverReason } from "./serverReason";
+
+function liveTarget({ savedGraphs }: RootState, liveNodeId: string) {
+  return savedGraphs.openedLiveSync && savedGraphs.openedGraphId
+    ? { liveGraphId: savedGraphs.openedGraphId, liveNodeId } : {};
+}
 
 export const fetchChainStep = createAsyncThunk<
   { sessionKey: string; response: StepChainApiResponse },
@@ -149,6 +155,7 @@ export const fetchStepSourcesV2 = createAsyncThunk<
     nodeId: string;
     productName: string;
     direction: BuildDirection;
+    publishSources?: SubmitLiveEdit;
     maxItems?: number;
     existingSources?: TechnologySource[];
     customSystemPrompt?: string;
@@ -163,6 +170,7 @@ export const fetchStepSourcesV2 = createAsyncThunk<
     const res = await axios.post<SourcesSearchResponse>(
       `${import.meta.env.VITE_API_URL}/graphs/gpt/step/sources`,
       {
+        ...liveTarget(thunkApi.getState(), args.nodeId),
         productName: args.productName,
         maxItems: args.maxItems ?? 5,
         direction: args.direction,
@@ -197,7 +205,13 @@ export const fetchStepSourcesV2 = createAsyncThunk<
     const exhausted = !!res.data.exhausted;
     // Явный поиск ВСЕГДА присваивает источники продукту (делает их «родными»),
     // даже если нового не нашлось — иначе свежие источники «не кладутся» в продукт.
-    thunkApi.dispatch(
+    if (args.publishSources) {
+      if (!exhausted && res.data.sources?.length && !await args.publishSources({
+        kind: "share_sources", nodeId: args.nodeId, productName: args.productName,
+        direction: args.direction, sources: res.data.sources,
+      })) return thunkApi.rejectWithValue("Не удалось сохранить источники в общем графе.");
+      thunkApi.signal.throwIfAborted();
+    } else thunkApi.dispatch(
       addSourcesToPool({
         productName: args.productName,
         direction: args.direction,
@@ -410,6 +424,7 @@ export const aggregateStepSources = createAsyncThunk<
     const res = await axios.post<StepAggregateApiResponse>(
       `${import.meta.env.VITE_API_URL}/graphs/gpt/step/aggregate`,
       {
+        ...liveTarget(thunkApi.getState(), args.nodeId),
         productName: args.productName,
         direction: args.direction,
         sources: args.sources,
@@ -540,6 +555,7 @@ export const buildStep = createAsyncThunk<
     const res = await axios.post<StepBuildApiResponse>(
       `${import.meta.env.VITE_API_URL}/graphs/gpt/step/build`,
       {
+        ...liveTarget(thunkApi.getState(), args.statusNodeId ?? args.nodeId),
         productName: args.productName,
         direction: args.direction,
         techText: args.techText,

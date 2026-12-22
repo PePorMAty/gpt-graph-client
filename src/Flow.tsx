@@ -51,6 +51,8 @@ import { checkIndustry, industryKey } from "./store/slices/industrySlice";
 import { checkLocalSources } from "./store/slices/localSourcesSlice";
 import { useAppSelector, useAppDispatch } from "./store/hooks";
 import { CardFieldConflictDialog, type CardFieldConflict } from "./components/flow-panel/CardFieldConflictDialog";
+import { ProductEditContext } from "./components/industry/IndustryPanel";
+import { branchKey, matchesAlternative } from "./utils/sharedStep";
 import { FlowPanel } from "./components/flow-panel";
 import { PanelBuildView } from "./components/flow-panel/FlowPanel";
 import { finishAutoStep, getAutoStepSnapshot, subscribeAutoStep } from "./components/flow-panel/stepAutopilot";
@@ -231,7 +233,7 @@ interface FlowProps {
   active?: boolean;
   submitLiveEdit?: SubmitLiveEdit;
   reportBuildActivity?: ReportBuildActivity;
-  remoteCursors?: Omit<ComponentProps<typeof RemoteCursors>, "selectedNodeId">;
+  remoteCursors?: Omit<ComponentProps<typeof RemoteCursors>, "selectedNodeId" | "focusOn">;
 }
 
 /** Состав графа для «верни раскладку»: какие узлы и связи, без мест. */
@@ -3101,6 +3103,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       const run = beginGraphBuild(sKey, nodeId, "step", "sources", direction);
       const running = dispatch(
         fetchStepSourcesV2({
+          publishSources: submitLiveEdit,
           nodeId: nodeId,
           productName,
           direction,
@@ -3131,11 +3134,14 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       dispatch,
       ensureStepSession,
       sourcesPool,
+      submitLiveEdit,
       beginGraphBuild,
       reportGraphBuild,
     ],
   );
 
+  const aggregateBranches = useRef(new Map<string, string>());
+  useEffect(() => { aggregateBranches.current.clear(); }, [loadSeq]);
   const handleAggregateStepSources = useCallback(
     (direction: BuildDirection, nodeId: string | null, node: Node | undefined, signal?: AbortSignal) =>
       (
@@ -3177,6 +3183,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         direction,
       );
 
+      aggregateBranches.current.set(sourcesKey(nodeId, direction), branchKey(data, nodeId, direction));
       const run = beginGraphBuild(sKey, nodeId, "step", "aggregate", direction);
       const running = dispatch(
         aggregateStepSources({
@@ -3308,7 +3315,9 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       }));
       const updated = list(next.data.nodes);
       if (JSON.stringify(updated) === JSON.stringify(list(current.graph.data.nodes))) return true;
-      return submitLiveEdit({ kind: "replace_step_alternatives", anchorId: nodeId, direction, baseVersion: version, alternatives: updated });
+      const saved = await submitLiveEdit({ kind: "replace_step_alternatives", anchorId: nodeId, direction, baseVersion: version, alternatives: updated });
+      if (saved) aggregateBranches.current.set(key, branchKey(next.data, nodeId, direction));
+      return saved;
     }).catch(() => {
       showToast("error", "Не удалось обновить альтернативы общего графа.");
       return false;
@@ -3362,6 +3371,14 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       const current = store.getState();
       if (signal?.aborted || canvas !== current.graph.loadSeq || current.sources.byNodeId[sliceKey]?.stepBuildStatus === "loading" ||
           !current.graph.data.nodes.some(({ id }) => id === nodeId)) return;
+      const original = aggregateBranches.current.get(sliceKey);
+      if (current.savedGraphs.openedLiveSync && ((original && original !== branchKey(current.graph.data, nodeId, direction)) ||
+          matchesAlternative(current.graph.data, nodeId, direction, aggregated))) {
+        const error = "Ветка изменилась или этот вариант уже есть на графе. Откройте альтернативу на полотне или повторите обобщение.";
+        showToast("error", error);
+        if (signal && getAutoStepSnapshot()?.signal === signal) finishAutoStep({ status: "failed", error });
+        return;
+      }
       const run = beginGraphBuild(sKey, nodeId, "step", "building", direction);
       const running = dispatch(
         buildStep({
@@ -3446,6 +3463,13 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       // Схлопываем дубли вариантов: модель иногда возвращает 2 одинаковых по
       // сути альтернативы (тот же набор прекурсоров/продуктов) — оставляем одну.
       const alts = dedupeAlternatives(parseAlternatives(text));
+      const original = aggregateBranches.current.get(sKey);
+      const canvas = store.getState().graph.data;
+      if (submitLiveEdit && ((original && original !== branchKey(canvas, nodeId, direction)) ||
+          matchesAlternative(canvas, nodeId, direction, text))) {
+        showToast("info", "Существующие альтернативы сохранены. Проверьте варианты на полотне.");
+        continue;
+      }
       syncStepAlternatives(nodeId, direction, alts.slice(1));
     }
     }
@@ -3453,7 +3477,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     selectedNodeId,
     autoNodeId,
     sourcesByNodeId,
-    syncStepAlternatives,
+    syncStepAlternatives, store, submitLiveEdit,
   ]);
 
   // ─── Build DirectionTabProps for each direction ───
@@ -4250,7 +4274,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
           color="#c4dcf2"
           style={{ background: "var(--c-canvas)" }}
         />
-        {active && remoteCursors && <RemoteCursors {...remoteCursors} selectedNodeId={selectedNodeId} />}
+        {active && remoteCursors && <RemoteCursors {...remoteCursors} focusOn={focusOn} selectedNodeId={isPanelOpen ? selectedNodeId : null} />}
       </ReactFlow>
 
       {/* Мини-карта — своя, а не штатная: она следит за камерой и показывает
@@ -4414,6 +4438,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         onAccept={() => finishCardConflict(false)}
         onKeep={!readOnly ? () => finishCardConflict(true) : undefined}
       />}
+      <ProductEditContext.Provider value={submitLiveEdit}>
       <FlowPanel
         cardDraftResetKey={cardDraftResetKey}
         onMarkdownDraftChange={(field, text, base) => {
@@ -4489,6 +4514,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         isVisible={isSavedToastVisible}
       />
 
+      </ProductEditContext.Provider>
       {duplicatePrompt && (
         <DuplicateProductModal
           open

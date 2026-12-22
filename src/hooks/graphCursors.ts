@@ -1,4 +1,4 @@
-export type CursorPosition = { x: number; y: number; nodeId?: string };
+export type CursorPosition = { x: number; y: number; nodeId?: string; hidden?: boolean; focus?: boolean; hoverId?: string; rx?: number; ry?: number };
 type Cursor = { userId: string; position: CursorPosition };
 
 export function createGraphCursors() {

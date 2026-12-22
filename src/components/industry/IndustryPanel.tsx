@@ -1,4 +1,4 @@
-import { useMemo, useState, type FC } from "react";
+import { createContext, useContext, useMemo, useState, type FC } from "react";
 
 import { useAppDispatch, useAppSelector } from "../../store/hooks";
 import { checkIndustry, industryKey } from "../../store/slices/industrySlice";
@@ -170,6 +170,8 @@ const ProducerRow: FC<{ p: IndustryProducer }> = ({ p }) => {
 };
 
 /** Промышленное знание по одному продукту — вкладка карточки. */
+export const ProductEditContext = createContext<import("../../store/liveGraphOperations").SubmitLiveEdit | undefined>(undefined);
+
 export const IndustryPanel: FC<Props> = ({
   productName,
   nodeId,
@@ -184,9 +186,14 @@ export const IndustryPanel: FC<Props> = ({
     nodeId ? s.graph.data.nodes.find((n) => n.id === nodeId)?.data : undefined,
   );
   const overrides = useMemo(() => readCodeOverrides(nodeData), [nodeData]);
+  const submit = useContext(ProductEditContext);
   const editable = !!nodeId && !readOnly;
   const setOverride = (kind: CodeKind, value: CodeOverride | null) => {
-    if (!nodeId) return;
+    if (!nodeId || !editable) return;
+    if (submit) {
+      void submit({ kind: "set_code", nodeId, codeKind: kind, expected: overrides[kind] ?? null, value });
+      return;
+    }
     dispatch(
       updateNodeData({
         nodeId,

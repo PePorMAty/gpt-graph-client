@@ -19,7 +19,31 @@ function NodeOutline({ nodeId, color }: { nodeId: string; color: string }) {
   }} />;
 }
 
-export function RemoteCursors({ channel, participants, currentUserId, selectedNodeId }: {
+function Pointer({ position, color, name, focusOn }: {
+  position: CursorPosition; color: string; name: string; focusOn: boolean;
+}) {
+  const node = useInternalNode(position.hoverId ?? "");
+  const viewport = useViewport();
+  let { x, y } = position;
+  if (position.hidden) return null;
+  if (position.hoverId) {
+    if (!node || node.hidden || !node.measured.width || !node.measured.height) return null;
+    x = node.internals.positionAbsolute.x + node.measured.width * (position.rx ?? 0.5);
+    y = node.internals.positionAbsolute.y + node.measured.height * (position.ry ?? 0.5);
+  } else if (position.focus || focusOn) return null;
+  return <div className={styles.cursor} style={{
+    transform: `translate(${viewport.x + x * viewport.zoom}px, ${viewport.y + y * viewport.zoom}px)`,
+    color,
+  }}>
+    <svg width={17} height={20} viewBox="0 0 17 20" fill="currentColor">
+      <path d="M1 1 16 11l-7 1-3 6Z" stroke="white" strokeWidth="1.2" strokeLinejoin="round" />
+    </svg>
+    <span className={styles.name} style={{ backgroundColor: color }}>{name}</span>
+  </div>;
+}
+
+export function RemoteCursors({ channel, participants, currentUserId, selectedNodeId, focusOn }: {
+  focusOn: boolean;
   channel: GraphCursors;
   participants: LiveParticipant[];
   currentUserId?: string;
@@ -28,14 +52,12 @@ export function RemoteCursors({ channel, participants, currentUserId, selectedNo
   const cursors = useSyncExternalStore(channel.subscribe, channel.snapshot);
   const root = useStore((state) => state.domNode);
   const { screenToFlowPosition } = useReactFlow();
-  const viewport = useViewport();
-  const selected = useRef(selectedNodeId);
-  selected.current = selectedNodeId;
+  const lastSent = useRef(-Infinity);
 
   useEffect(() => {
     if (!root || participants.length < 2) return;
     let pending: CursorPosition | null = null;
-    let lastSent = -Infinity;
+
     let timeout: ReturnType<typeof setTimeout> | undefined;
     let visible = false;
 
@@ -44,31 +66,47 @@ export function RemoteCursors({ channel, participants, currentUserId, selectedNo
       if (!pending) return;
       channel.publish(pending);
       pending = null;
-      lastSent = performance.now();
+      lastSent.current = performance.now();
       visible = true;
     };
-    const clear = () => {
-      clearTimeout(timeout);
-      timeout = undefined;
-      pending = null;
-      if (visible) channel.publish(null);
-      visible = false;
-    };
-    const move = (event: PointerEvent) => {
-      if (!(event.target instanceof Element) || event.target.closest(".react-flow__panel")) {
-        clear();
-        return;
-      }
-      const nodeId = event.target.closest(".react-flow__node")?.getAttribute("data-id") || selected.current;
-      const position = screenToFlowPosition({ x: event.clientX, y: event.clientY }, { snapToGrid: false });
-      pending = { ...position, ...(nodeId && { nodeId }) };
-      const wait = SEND_INTERVAL_MS - (performance.now() - lastSent);
+    const queue = (position: CursorPosition) => {
+      pending = position;
+      const wait = SEND_INTERVAL_MS - (performance.now() - lastSent.current);
       if (wait <= 0) {
         clearTimeout(timeout);
         send();
       } else {
         timeout ??= setTimeout(send, wait);
       }
+    };
+    const clear = () => {
+      if (selectedNodeId) {
+        queue({ x: 0, y: 0, hidden: true, nodeId: selectedNodeId });
+        return;
+      }
+      clearTimeout(timeout);
+      timeout = undefined;
+      pending = null;
+      if (visible) channel.publish(null);
+      visible = false;
+    };
+    if (selectedNodeId) clear();
+    const move = (event: PointerEvent) => {
+      if (!(event.target instanceof Element) || event.target.closest(".react-flow__panel")) {
+        clear();
+        return;
+      }
+      const node = event.target.closest(".react-flow__node");
+      const hoverId = node?.getAttribute("data-id");
+      const rect = node?.getBoundingClientRect();
+      const position = screenToFlowPosition({ x: event.clientX, y: event.clientY }, { snapToGrid: false });
+      const clamp = (n: number) => Math.min(1, Math.max(0, n));
+      queue({ ...position, focus: focusOn, ...(selectedNodeId && { nodeId: selectedNodeId }),
+        ...(hoverId && rect?.width && rect.height ? { hoverId,
+          rx: clamp((event.clientX - rect.left) / rect.width),
+          ry: clamp((event.clientY - rect.top) / rect.height),
+        } : {}),
+      });
     };
     const hide = () => { if (document.hidden) clear(); };
 
@@ -85,9 +123,10 @@ export function RemoteCursors({ channel, participants, currentUserId, selectedNo
       root.removeEventListener("pointercancel", clear);
       window.removeEventListener("blur", clear);
       document.removeEventListener("visibilitychange", hide);
-      clear();
+      clearTimeout(timeout);
+      if (visible) channel.publish(null);
     };
-  }, [channel, participants.length, root, screenToFlowPosition]);
+  }, [channel, participants.length, root, screenToFlowPosition, selectedNodeId, focusOn]);
 
   return (
     <div className={styles.layer} aria-hidden="true">
@@ -97,15 +136,7 @@ export function RemoteCursors({ channel, participants, currentUserId, selectedNo
         const color = participantColor(userId);
         return <div key={userId}>
           {position.nodeId && <NodeOutline nodeId={position.nodeId} color={color} />}
-          <div className={styles.cursor} style={{
-            transform: `translate(${viewport.x + position.x * viewport.zoom}px, ${viewport.y + position.y * viewport.zoom}px)`,
-            color,
-          }}>
-            <svg width={17} height={20} viewBox="0 0 17 20" fill="currentColor">
-              <path d="M1 1 16 11l-7 1-3 6Z" stroke="white" strokeWidth="1.2" strokeLinejoin="round" />
-            </svg>
-            <span className={styles.name} style={{ backgroundColor: color }}>{person.name}</span>
-          </div>
+          <Pointer position={position} color={color} name={person.name} focusOn={focusOn} />
         </div>;
       })}
     </div>

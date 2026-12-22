@@ -1342,6 +1342,15 @@ const gptSlice = createSlice({
       session.currentProductNodeId = action.payload.productNodeId;
     },
 
+    receiveSharedSources(state, { payload }: PayloadAction<{ key: string; entry: SourcesPoolEntry; direction: "up" | "down" }>) {
+      const { key, entry, direction } = payload;
+      const urls = new Set(entry.sources.map(s => sourceUrlKey(s.url)));
+      const local = (state.sourcesPool[key]?.sources ?? []).filter(s =>
+        (s.isManual || isOwnBaseSource(s, entry.product)) && !urls.has(sourceUrlKey(s.url)));
+      state.sourcesPool[key] = { ...entry, sources: localFirst([...entry.sources, ...local]) };
+      state.sourcesSeqCounter[direction] = Math.max(state.sourcesSeqCounter[direction], entry.seq ?? 0);
+      delete state.needsFreshSources[key];
+    },
     addSourcesToPool: (
       state,
       action: PayloadAction<{
@@ -2328,6 +2337,7 @@ export const {
   rejectPendingStep,
   undoLastStep,
   setStepChainContinueProduct,
+  receiveSharedSources,
   addSourcesToPool,
   mergeBaseSources,
   clearSourcesPool,

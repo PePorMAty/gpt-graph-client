@@ -43,7 +43,9 @@ type BasicChange =
 
 type CardEdit = { kind: "edit_card"; nodeId: string; fields: CardFields };
 
-export type LiveRequest = LiveNodeInput | (Exclude<BasicChange, { kind: "move_nodes" }> & { baseVersion: number }) |
+export type LiveRequest =
+  { kind: "set_code"; nodeId: string; codeKind: "okpd2" | "tnved"; expected: import("../types").CodeOverride | null; value: import("../types").CodeOverride | null } |
+  { kind: "share_sources"; nodeId: string; productName: string; direction: BuildDirection; sources: import("./types").TechnologySource[] } | LiveNodeInput | (Exclude<BasicChange, { kind: "move_nodes" }> & { baseVersion: number }) |
   { kind: "move_nodes"; moves: Move[]; baseVersion: number } |
   { kind: "move_nodes"; moves: (Move & { expectedPosition: XYPosition })[]; baseVersion?: never } | (CardEdit & { expectedFields: CardFields }) |
   { kind: "replace_step_alternatives"; anchorId: string; direction: BuildDirection; baseVersion: number;
@@ -57,7 +59,8 @@ export type LiveRequest = LiveNodeInput | (Exclude<BasicChange, { kind: "move_no
   newNode?: LiveNodeInput;
 } & Connection);
 
-export type LiveEdit = BasicChange | CardEdit | GeneratedChange |
+export type LiveEdit =
+  { kind: "share_sources"; nodeId: string; key: string; direction: BuildDirection; entry: import("./types").SourcesPoolEntry } | BasicChange | CardEdit | GeneratedChange |
   { kind: "fill_card"; nodeId: string; fields: Partial<CustomNode["data"]> } | {
   kind: "connect";
   addedNodes: CustomNode[];
