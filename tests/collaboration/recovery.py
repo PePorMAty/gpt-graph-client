@@ -76,6 +76,8 @@ with sync_playwright() as pw:
         new, timeout=30000
     )
     print("PASS replay", flush=True)
+    # Wait for the new socket before checking that revocation removes it.
+    expect(owner.get_by_label("Участники графа (2)")).to_be_visible(timeout=15000)
     user = editor.request.get(root + "/api/auth/me").json()["user"]["id"]
     res = owner.request.post(
         root + "/api/auth/graph-access/test-live-operations.json/" + user,

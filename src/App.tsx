@@ -1,3 +1,4 @@
+import { FieldPresence } from "./hooks/fieldPresence";
 import { useCallback, useEffect, useState } from "react";
 import { Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { ReactFlowProvider } from "@xyflow/react";
@@ -208,10 +209,12 @@ function Workspace() {
           {/* При переходах в библиотеку сохраняем полотно и положение камеры. */}
           <div className={`${styles.canvasLayer} ${isGraphScreen ? "" : styles.hiddenCanvas}`} inert={!isGraphScreen}>
             <SharedSteps.Provider value={{ tasks: live.tasks, open: setReviewId }}>
+            <FieldPresence.Provider value={{ participants: live.participants, userId: auth.user?.id, report: isGraphScreen && graphAllowed && !graphReadOnly ? live.reportEditing : undefined }}>
             <Flow active={isGraphScreen && graphAllowed} pilotGraph={pilotCopy || openedLiveSync} pilotReadOnly={graphReadOnly}
               remoteCursors={live.participants && { channel: live.cursors, participants: live.participants, currentUserId: auth.user?.id }}
               reviewTask={live.tasks.find(t => t.taskId === reviewId)} closeReview={() => setReviewId(null)}
               viewerGraph={viewerGraph} submitLiveEdit={live.submit} reportBuildActivity={live.report} />
+            </FieldPresence.Provider>
             </SharedSteps.Provider>
           </div>
 

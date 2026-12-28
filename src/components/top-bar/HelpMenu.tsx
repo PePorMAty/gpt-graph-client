@@ -21,6 +21,8 @@ const LEGEND: { color: string; label: string; line?: "dash" | "dots" }[] = [
 const SHORTCUTS = [
   { keys: "⌘ K", text: "Поиск по графу" },
   { keys: "ЛКМ", text: "Открыть карточку узла" },
+  { keys: "Ctrl / ⌘ + наведение", text: "Быстрый просмотр продукта" },
+  { keys: "Alt + ← / →", text: "Назад и вперёд по продуктам" },
   { keys: "ПКМ", text: "Меню узла" },
   { keys: "Shift + протяжка", text: "Выделить рамкой" },
   { keys: "Ctrl / ⌘ + клик", text: "Добавить узел к выделению" },

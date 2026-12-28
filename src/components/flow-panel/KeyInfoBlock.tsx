@@ -128,6 +128,7 @@ export const KeyInfoBlock = ({
                 {f.label}
               </span>
               <textarea
+                data-field={f.key === "industry" ? "industryField" : f.key}
                 className={styles.keyInfoInput}
                 value={draft[f.key]}
                 placeholder={f.placeholder}

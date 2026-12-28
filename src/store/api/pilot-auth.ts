@@ -196,3 +196,7 @@ export const changeGraphMember = (graphId: string, userId: string, role: Exclude
 
 export const revokeGraphSharing = (graphId: string) =>
   authorizedCall<void>(`graph-access/${encodeURIComponent(graphId)}/revoke-all`, {});
+
+export type DeletedGraph = { id: string; name: string; deletedAt: string };
+export const listTrash = async () => (await authorizedCall<{data: DeletedGraph[]}>("trash")).data;
+export const restoreGraph = (id: string) => authorizedCall<void>(`trash/${encodeURIComponent(id)}/restore`, {});

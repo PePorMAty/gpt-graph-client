@@ -1,3 +1,4 @@
+import type { Editing } from "./fieldPresence";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { shallowEqual, useStore } from "react-redux";
 import axios from "axios";
@@ -32,7 +33,7 @@ type LiveConnection = {
   signal: AbortSignal;
 };
 
-type StreamMessage = { type: "ready"; cursors?: boolean } | { type: "snapshot" | "balances-changed" } | { type: "operations"; operations: LiveOperation[] }
+type StreamMessage = { type: "ready"; editing?: boolean; cursors?: boolean } | { type: "snapshot" | "balances-changed" } | { type: "operations"; operations: LiveOperation[] }
   | { type: "cursors"; items: { userId: string; position: CursorPosition | null }[] }
   | { type: "cursor"; userId: string; position: CursorPosition | null }
   | { type: "build-activity"; tasks: BuildActivity[] } | { type: "presence"; participants: LiveParticipant[] };
@@ -43,6 +44,12 @@ export function useLiveGraph(graphId: string | null, revision: number) {
   const loadSeq = useAppSelector((state) => state.graph.loadSeq);
   const [cursors] = useState(createGraphCursors);
   const [status, setStatus] = useState<LiveGraphStatus>("connecting");
+  const sender = useRef<((edit: Editing) => void) | null>(null);
+  const editing = useRef<Editing>(null);
+  const reportEditing = useCallback((edit: Editing) => {
+    editing.current = edit;
+    sender.current?.(edit);
+  }, []);
   const connectionRef = useRef<LiveConnection | null>(null);
   const [saving, setSaving] = useState(false);
   const pendingWrite = useRef<Promise<unknown>>(Promise.resolve());
@@ -277,6 +284,13 @@ export function useLiveGraph(graphId: string | null, revision: number) {
           const message = JSON.parse(event.data) as StreamMessage;
           if (message.type === "ready") {
             streamReady = true;
+            if (message.editing) {
+              sender.current = edit => {
+                if (connection.readyState === WebSocket.OPEN && isCurrent())
+                  connection.send(JSON.stringify({ type: "editing", editing: edit }));
+              };
+              if (editing.current) sender.current(editing.current);
+            }
             clearTimeout(connectionTimer);
             delay = 1000;
             setStatus(waitingForOperations ? "recovering" : "ready");
@@ -342,6 +356,7 @@ export function useLiveGraph(graphId: string | null, revision: number) {
       window.removeEventListener("online", resume);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       scope.abort();
+      sender.current = null;
       connectionRef.current = null;
       clearTimeout(timer);
       clearTimeout(catchupTimer);
@@ -426,6 +441,7 @@ export function useLiveGraph(graphId: string | null, revision: number) {
     saving: Boolean(graphId && saving),
     resolveConflict: () => connectionRef.current?.resolveConflict(),
     submit: graphId ? submit : undefined,
+    reportEditing: graphId ? reportEditing : undefined,
     report: graphId ? report : undefined,
     tasks,
     cursors,

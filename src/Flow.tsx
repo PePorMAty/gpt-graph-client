@@ -92,6 +92,7 @@ import { enrichSourcesFromNodes } from "./utils/enrichSourcesFromNodes";
 import { clearCanvas } from "./utils/clearCanvas";
 import { resolveProductIds } from "./utils/resolveProductIds";
 import { readProductId } from "./utils/productIdentity";
+import { ProductNavigation } from "./components/graph-toolbar/ProductNavigation";
 import { GraphToolbar } from "./components/graph-toolbar/GraphToolbar";
 import {
   CanvasTools,
@@ -543,8 +544,18 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
   // она перехватывала клики. Считаем вьюпорт сами: равные отступы по краям +
   // высота панели дополнительно сверху.
   const fitFocusCamera = useCallback(
-    (nodes: CustomNode[], duration: number) => {
+    (nodes: CustomNode[], duration: number, centerId: string) => {
       const b = nodesBounds(nodes);
+      const center = nodes.find(n => n.id === centerId);
+      if (center) {
+        const rect = nodesBounds([center]);
+        const cx = rect.x + rect.width / 2;
+        const cy = rect.y + rect.height / 2;
+        b.width = 2 * Math.max(cx - b.x, b.x + b.width - cx);
+        b.height = 2 * Math.max(cy - b.y, b.y + b.height - cy);
+        b.x = cx - b.width / 2;
+        b.y = cy - b.height / 2;
+      }
       const { width, height } = rfStore.getState();
       if (!width || !height || b.width <= 0 || b.height <= 0) {
         fitBounds(b, { padding: 0.25, duration });
@@ -772,7 +783,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       if (!prev || reduceMotion) {
         setFocusView(next);
         if (cameraMoves) {
-          fitFocusCamera(next.nodes, reduceMotion ? 0 : 400);
+          fitFocusCamera(next.nodes, reduceMotion ? 0 : 400, focusState.focusId);
         }
         return;
       }
@@ -781,7 +792,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       // гаснут, новые расцветают из точки клика. Камера едет к новой
       // окрестности одновременно с узлами.
       if (cameraMoves) {
-        fitFocusCamera(next.nodes, FOCUS_TRANSITION_MS);
+        fitFocusCamera(next.nodes, FOCUS_TRANSITION_MS, focusState.focusId);
       }
       focusAnimRef.current = animateFocusTransition(prev, next, {
         focusId: focusState.focusId,
@@ -1738,6 +1749,8 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       // на сам центр или на преобразование.
       const fs = focusStateRef.current;
       if (fs && node.type === "product" && node.id !== fs.focusId) {
+        saveChangesRef.current();
+        setIsPanelOpen(false);
         focusOnNode(node.id);
         return;
       }
@@ -4196,6 +4209,25 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
           readOnly={sharedView}
         />
       </div>
+
+      <ProductNavigation
+        key={loadSeq}
+        nodes={data.nodes}
+        edges={data.edges}
+        canvas={flowWrapRef}
+        active={active && !chatOpen && !balanceOn && codesPick === null}
+        current={focusState?.focusId ?? (isPanelOpen ? selectedNodeId : null)}
+        bookmarks={bookmarkedIds}
+        navigate={(id) => {
+          if (focusOn) {
+            saveChangesRef.current();
+            setIsPanelOpen(false);
+            focusOnNode(id);
+          } else {
+            handleFocusLinkedProduct(id);
+          }
+        }}
+      />
 
       <CanvasTools
         mode={canvasMode}

@@ -25,6 +25,8 @@ node fixture.cjs > "$QA_TLS/log" &
 pid=$!
 for i in {1..100}; do
   if grep -q '^https://localhost:4396' "$QA_TLS/log"; then
+    python -B cards.py
+    python -B navigation.py
     python -B sharing.py
     python -B recovery.py
     exit 0

@@ -1,3 +1,5 @@
+import { NodeHistory } from "./NodeHistory";
+import { FieldPresence } from "../../hooks/fieldPresence";
 import { SharedSteps } from "../build-activity/StepReview";
 import { useContext, useEffect, useId, useMemo, useRef, useState, type FC } from "react";
 import { createPortal } from "react-dom";
@@ -41,7 +43,7 @@ import styles from "./NodeCard.module.css";
  * Вкладки карточки. У преобразования — маршруты и материальный баланс, у
  * продукта — ГИСП.
  */
-type CardTab = "brief" | "tech" | "industry" | "sources" | "routes" | "balance" | "facts";
+type CardTab = "history" | "brief" | "tech" | "industry" | "sources" | "routes" | "balance" | "facts";
 
 /** Почему карточка только для просмотра — вместо молча пропавших кнопок. */
 const LOCK_TEXT: Record<NonNullable<FlowPanelProps["lockReason"]>, string> = {
@@ -225,12 +227,22 @@ export const NodeCard: FC<NodeCardProps> = ({
       list.push({ id: "balance", label: "Материальный баланс" });
       if (isProcessFactsEnabled()) list.push({ id: "facts", label: "Подтверждения" });
     }
+    list.push({ id:"history", label:"История" });
     return list;
   }, [kind, isProduct, hasAggregatedDesc, tab]);
 
   // Выбранная вкладка могла исчезнуть (сменился узел, обобщение не пришло).
   const activeTab = tabs.some((t) => t.id === tab) ? tab : "brief";
 
+  const {participants, userId, report} = useContext(FieldPresence);
+  const [focusedField, setFocusedField] = useState("");
+  const editing = focusedField || (activeTab === "brief" && descEditing ? "description" : "");
+  useEffect(() => {
+    if (!isOpen || !nodeId || !report || readOnly || !editing || activeTab === "history") return;
+    report({nodeId, field: editing});
+    return () => report(null);
+  }, [activeTab, editing, nodeId, isOpen, readOnly, report]);
+  useEffect(() => setFocusedField(""), [nodeId, activeTab, isOpen]);
   if (!isOpen) return null;
 
   const canBuild = !readOnly && (isProduct || (isAltNode && !!altDirection));
@@ -386,7 +398,19 @@ export const NodeCard: FC<NodeCardProps> = ({
           ))}
         </nav>
 
-        <div className={styles.content}>
+        <div className={styles.content}
+          onFocusCapture={e => setFocusedField(e.target.matches("textarea,input:not([type=hidden]),select,[contenteditable=true]") ? e.target.dataset.field || (activeTab === "brief" ? "description" : activeTab) : "")}
+          onBlurCapture={() => setFocusedField("")}>
+          {participants?.map(p => {
+            if (p.userId === userId || !p.editing || p.editing.nodeId !== nodeId) return null;
+            const section = tabs.find(t => t.id === p.editing?.field);
+            const fields: Record<string, string> = { description: "Описание", industryField: "Отрасль", mainPurpose: "Основное назначение" };
+            const field = fields[p.editing.field];
+            return (field || section) && <p key={p.userId} role="status" style={{padding:10,background:"#e6f8ef",color:"#136345",borderRadius:8}}>
+              {p.name} редактирует {field ? "поле" : "раздел"} «{field || section?.label}»
+            </p>;
+          })}
+          {activeTab === "history" && nodeId && <NodeHistory id={nodeId} />}
           {/* Почему нет «Построить шаг» и «Получить описание». */}
           {readOnly && lockReason && (
             <div className={styles.lockHint} role="note">

@@ -36,7 +36,7 @@ export type BuildActivity = {
 };
 export type ReportBuildActivity = (activity: Omit<BuildActivity, "actorName" | "stage"> & { stage: BuildStage | "clear"; shared?: boolean; draft?: StepDraft }) => Promise<boolean>;
 
-export type LiveParticipant = { userId: string; name: string; role: "owner" | "editor" | "viewer" };
+export type LiveParticipant = { editing?: { nodeId: string; field: string }; userId: string; name: string; role: "owner" | "editor" | "viewer" };
 
 export type GeneratedChange = {
   kind: "apply_generation";

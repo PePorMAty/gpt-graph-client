@@ -897,3 +897,9 @@
   background: var(--c-app);
   border-color: var(--c-brand);
 }
+
+.trash { margin:auto; width:min(520px,92vw); max-height:80vh; border:1px solid var(--c-border); padding:22px; border-radius:18px; color:inherit; background:var(--c-surface, white); }
+.trash::backdrop { background:#13264766; }
+.trash section { display:flex; flex-wrap:wrap; align-items:center; gap:12px; justify-content:space-between; padding:14px 0; border-top:1px solid var(--c-border); overflow-wrap:anywhere; }
+.trash p { margin:16px 0; }
+.trash section button { flex:none; }

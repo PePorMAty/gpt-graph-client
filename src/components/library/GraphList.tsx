@@ -1,3 +1,4 @@
+import { Trash } from "./Trash";
 import { useCallback, useMemo, useRef, useState } from "react";
 
 import type { SavedGraphMeta } from "../../store/types";
@@ -197,6 +198,7 @@ export const GraphList = ({
       <div className={styles.libraryScopes} role="group" aria-label="Доступ к графам">
         <button type="button" aria-pressed={scope === "mine"} onClick={() => onScopeChange("mine")}>Мои графы</button>
         <button type="button" aria-pressed={scope === "shared"} onClick={() => onScopeChange("shared")}>Совместные</button>
+        <Trash />
       </div>
 
       <div className={styles.listSearch}>
