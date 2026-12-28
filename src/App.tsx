@@ -71,27 +71,33 @@ function Workspace() {
     }
   }, [location.hash, location.pathname, location.search, navigate]);
 
+  const connectedRole = live.participants?.find(person => person.userId === graphUserId)?.role;
   useEffect(() => {
     if (!openedGraphId || !graphUserId || graphUserId !== auth.user?.id) return;
     let active = true;
+    let pending = false;
     const check = () => {
+      if (pending) return;
+      pending = true;
       void getMyGraphAccess(openedGraphId).then(({ role, liveSync }) => {
         if (!active) return;
         dispatch(setOpenedAccess({ id: openedGraphId, access: { userId: graphUserId, role, revision: auth.revision } }));
         if (typeof liveSync === "boolean") dispatch(setOpenedLiveSync({ id: openedGraphId, enabled: liveSync }));
-      }).catch(() => {});
+      }).catch(() => {}).finally(() => { pending = false; });
     };
-    if (graphRevision !== auth.revision) check();
+    // A live room reports role changes. Keep an HTTP fallback for older servers.
+    const inSync = connectedRole && connectedRole === openedAccess?.role;
+    if (graphRevision !== auth.revision || (connectedRole && !inSync)) check();
     window.addEventListener("focus", check);
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") check();
-    }, 15_000);
+    }, inSync ? 60_000 : 15_000);
     return () => {
       active = false;
       window.removeEventListener("focus", check);
       window.clearInterval(timer);
     };
-  }, [openedGraphId, graphUserId, graphRevision, auth.user?.id, auth.revision, dispatch]);
+  }, [openedGraphId, graphUserId, graphRevision, auth.user?.id, auth.revision, dispatch, connectedRole, openedAccess?.role]);
 
   const handleRailSelect = useCallback((next: RailSection) => {
     // Повторный клик по открытому разделу закрывает панель и возвращает

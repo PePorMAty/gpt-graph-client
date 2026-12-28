@@ -6,8 +6,6 @@ import type { LiveParticipant } from "../../store/liveGraphOperations";
 import { participantColor } from "../../utils/participantColor";
 import styles from "./RemoteCursors.module.css";
 
-const SEND_INTERVAL_MS = 50;
-
 function NodeOutline({ nodeId, color }: { nodeId: string; color: string }) {
   const node = useInternalNode(nodeId);
   const { x, y, zoom } = useViewport();
@@ -71,7 +69,8 @@ export function RemoteCursors({ channel, participants, currentUserId, selectedNo
     };
     const queue = (position: CursorPosition) => {
       pending = position;
-      const wait = SEND_INTERVAL_MS - (performance.now() - lastSent.current);
+      const interval = participants.length <= 5 ? 50 : participants.length <= 15 ? 100 : 200;
+      const wait = interval - (performance.now() - lastSent.current);
       if (wait <= 0) {
         clearTimeout(timeout);
         send();

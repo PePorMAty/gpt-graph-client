@@ -64,7 +64,8 @@
 }
 
 .pilotLock + .main {
-  visibility: hidden;
+  /* React Flow sets visibility: visible on individual nodes. */
+  display: none;
 }
 
 .sessionLoading {

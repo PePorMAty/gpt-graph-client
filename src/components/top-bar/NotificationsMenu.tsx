@@ -62,9 +62,16 @@ export const NotificationsMenu = () => {
 
   useEffect(() => {
     if (!userId) return;
-    const refresh = () => { if (!document.hidden) void refreshInvites(); };
+    let lastCheck = -Infinity;
+    let pending = false;
+    const refresh = () => {
+      if (document.hidden || pending || performance.now() - lastCheck < 5000) return;
+      lastCheck = performance.now();
+      pending = true;
+      void refreshInvites().finally(() => { pending = false; });
+    };
     refresh();
-    const timer = window.setInterval(refresh, 15_000);
+    const timer = window.setInterval(refresh, 30_000);
     window.addEventListener("focus", refresh);
     return () => {
       requestId.current++;

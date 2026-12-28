@@ -19,6 +19,15 @@ export function createGraphCursors() {
       if (position) cursors.push({ userId, position });
       notify();
     },
+    receiveBatch(items: { userId: string; position: CursorPosition | null }[], self: string) {
+      const updates = new Map(items.filter(item => item.userId !== self).map(item => [item.userId, item.position]));
+      if (!updates.size) return;
+      cursors = cursors.filter(cursor => !updates.has(cursor.userId));
+      for (const [userId, position] of updates) {
+        if (position) cursors.push({ userId, position });
+      }
+      notify();
+    },
     disconnect() {
       send = null;
       if (!cursors.length) return;

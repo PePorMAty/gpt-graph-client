@@ -2133,6 +2133,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     try {
       const running = dispatch(
         fetchTransformationsForNeighbors({
+          direction: insertTrState.direction,
           anchorNodeId: anchorId,
           chain,
           links,

@@ -1,3 +1,4 @@
+import type { RootState } from "../store";
 import axios from "axios";
 import { createAsyncThunk } from "@reduxjs/toolkit";
 
@@ -76,6 +77,7 @@ export const fetchTransformationBetween = createAsyncThunk<
 });
 
 export type FetchTransformationsForNeighborsArgs = {
+  direction: "up" | "down";
   anchorNodeId: string;
   chain: ChainProductNode[];
   links: ChainLink[];
@@ -90,13 +92,17 @@ export type FetchTransformationsForNeighborsResult = {
 export const fetchTransformationsForNeighbors = createAsyncThunk<
   FetchTransformationsForNeighborsResult,
   FetchTransformationsForNeighborsArgs,
-  { rejectValue: string }
+  { rejectValue: string; state: RootState }
 >("graph/fetchTransformationsForNeighbors", async (args, thunkApi) => {
   try {
+    const { openedLiveSync, openedGraphId } = thunkApi.getState().savedGraphs;
     const res = await axios.post<TransformationsForNeighborsResponse>(
       `${import.meta.env.VITE_API_URL}/graphs/gpt/transformation-between`,
       {
         ...getAiRequestFields(),
+        ...(openedLiveSync && openedGraphId ? {
+          liveGraphId: openedGraphId, liveNodeId: args.anchorNodeId, direction: args.direction,
+        } : {}),
         "Цепочка": args.chain,
         "Связи": args.links,
         ...(args.customSystemPrompt

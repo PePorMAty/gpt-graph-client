@@ -33,6 +33,7 @@ type LiveConnection = {
 };
 
 type StreamMessage = { type: "ready"; cursors?: boolean } | { type: "snapshot" | "balances-changed" } | { type: "operations"; operations: LiveOperation[] }
+  | { type: "cursors"; items: { userId: string; position: CursorPosition | null }[] }
   | { type: "cursor"; userId: string; position: CursorPosition | null }
   | { type: "build-activity"; tasks: BuildActivity[] } | { type: "presence"; participants: LiveParticipant[] };
 
@@ -265,6 +266,7 @@ export function useLiveGraph(graphId: string | null, revision: number) {
         url.searchParams.set("after", String(openedGraphVersion));
         url.searchParams.set("protocol", "4");
         url.searchParams.set("cursors", "1");
+        url.searchParams.set("cursorBatch", "1");
         url.searchParams.set("sources", "1");
         streamReady = false;
         const connection = new WebSocket(url);
@@ -291,6 +293,8 @@ export function useLiveGraph(graphId: string | null, revision: number) {
             setActivity({ graphId: id, tasks: message.tasks });
           } else if (message.type === "presence") {
             setPresence({ graphId: id, loadSeq, revision, participants: message.participants });
+          } else if (message.type === "cursors") {
+            cursors.receiveBatch(message.items, user.id);
           } else if (message.type === "cursor") {
             if (message.userId !== user.id) cursors.receive(message.userId, message.position);
           } else if (message.type === "balances-changed") {
