@@ -1,4 +1,4 @@
-import { SharedSteps } from "../components/build-activity/StepReview";
+import { SharedSteps } from "../components/build-activity/SharedSteps";
 import { clearStepState } from "../store/slices/sourcesSlice";
 import { useContext, useCallback, useEffect, useRef } from "react";
 import { useStore } from "react-redux";

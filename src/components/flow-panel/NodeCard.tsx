@@ -1,6 +1,6 @@
 import { NodeHistory } from "./NodeHistory";
 import { FieldPresence } from "../../hooks/fieldPresence";
-import { SharedSteps } from "../build-activity/StepReview";
+import { SharedSteps } from "../build-activity/SharedSteps";
 import { useContext, useEffect, useId, useMemo, useRef, useState, type FC } from "react";
 import { createPortal } from "react-dom";
 

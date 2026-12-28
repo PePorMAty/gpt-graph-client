@@ -1,10 +1,9 @@
 import axios from "axios";
-import { createContext, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { BuildActivity, LiveParticipant, StepDraft } from "../../store/liveGraphOperations";
 import type { TechnologySource } from "../../store/types";
 import styles from "./StepReview.module.css";
 
-export const SharedSteps = createContext<{ tasks: BuildActivity[]; open: (id: string) => void }>({ tasks: [], open: () => {} });
 
 type Props = {
   graphId: string;
@@ -18,6 +17,11 @@ type Props = {
 };
 
 export function StepReview({ graphId, task, me, participants, sources, close, resume, cancel }: Props) {
+  const startedOutside = useRef(false);
+  function outside(e: React.MouseEvent<HTMLDialogElement>) {
+    const r = e.currentTarget.getBoundingClientRect();
+    return e.target === e.currentTarget && (e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom);
+  }
   const ref = useRef<HTMLDialogElement>(null);
   const [snapshot, setSnapshot] = useState<{ revision: number; draft: StepDraft }>();
   const [error, setError] = useState("");
@@ -57,7 +61,9 @@ export function StepReview({ graphId, task, me, participants, sources, close, re
     } finally { setBusy(false); }
   }
   const step = draft?.step;
-  return <dialog ref={ref} className={styles.review} onCancel={close} onKeyDown={e => e.stopPropagation()} aria-labelledby="shared-step-title">
+  return <dialog ref={ref} className={styles.review} onCancel={close}
+    onPointerDown={e => { startedOutside.current = outside(e); }}
+    onClick={e => { if (startedOutside.current && outside(e)) close(); startedOutside.current = false; }} onKeyDown={e => e.stopPropagation()} aria-labelledby="shared-step-title">
     <header><strong>Совместное построение</strong><button onClick={close} aria-label="Закрыть">×</button></header>
     <h2 id="shared-step-title">Шаг {task.direction === "up" ? "вверх" : "вниз"}{draft && ` от «${draft.label}»`}</h2>
     <p>Ведёт {task.actorName} · {task.stage === "review" ? "Результат готов" : task.stage === "done" ? "Добавлено в граф" :

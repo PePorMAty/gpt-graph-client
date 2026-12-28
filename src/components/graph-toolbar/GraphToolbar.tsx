@@ -22,6 +22,7 @@ const SCOPE_OPTIONS: Array<{ value: FocusScope; label: string; hint: string }> =
 const DEPTH_OPTIONS = [1, 2, 3];
 
 export interface GraphToolbarProps {
+  filters?: React.ReactNode;
   graphName: string;
 
   productsOnly: boolean;
@@ -55,6 +56,7 @@ export interface GraphToolbarProps {
  * очистка) живут в правом рельсе.
  */
 export const GraphToolbar = ({
+  filters,
   graphName,
   productsOnly,
   onToggleProductsOnly,
@@ -97,6 +99,7 @@ export const GraphToolbar = ({
         {expanded && (
           <>
             {!readOnly && <GraphNameMenu name={graphName} />}
+            {filters}
 
             {/* В фокус-режиме окрестность строит своя проекция — «только продукты»
                 там неприменимо, поэтому кнопку убираем совсем. */}

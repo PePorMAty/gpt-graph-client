@@ -238,7 +238,7 @@ export const ProductNode: React.FC<ProductNodeProps> = ({ data }) => {
     !data.codeOverrides?.okpd2?.code && !data.modelCodes?.okpd2?.code && "ОКПД2",
     !data.codeOverrides?.tnved?.code && !data.modelCodes?.tnved?.code && "ТН ВЭД",
   ].filter(Boolean);
-  const completeness = missing.length ? "Не заполнено в карточке — " + missing.join(", ") : "Описание, источники и оба кода заполнены";
+  const completeness = `Карточка заполнена на ${4 - missing.length} из 4 (описание, источники, ОКПД2, ТН ВЭД). ` + (missing.length ? "Не заполнено в карточке — " + missing.join(", ") : "Описание, источники и оба кода заполнены");
   const quiet = data.balanceQuiet === true;
   const showBadges = !quiet && (upCount > 0 || downCount > 0 || gispCount > 0 || baseCount > 0);
 

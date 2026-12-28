@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useState, type RefObject } from "react";
+import { useDismiss } from "../../hooks/useDismiss";
+import {
+  useRef,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 import type { Edge } from "@xyflow/react";
 import type { CustomNode } from "../../types";
@@ -170,39 +178,30 @@ export function ProductNavigation({
           >
             →
           </button>
-          <select
-            aria-label="История посещений и закладки"
-            value=""
-            onChange={(e) => {
-              const key = e.target.value;
-              if (key.startsWith("pin:")) navigate(key.slice(4));
-              else if (key) go(Number(key));
-            }}
-          >
-            <option value="" disabled>
-              {products.get(trail.ids[trail.index])?.data.label ||
-                "Перейти к продукту"}
-            </option>
-            {pins.length > 0 && (
-              <optgroup label="Закладки">
-                {pins.map((n) => (
-                  <option key={n.id} value={"pin:" + n.id}>
-                    {n.data.label}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-            {entries.length > 0 && (
-              <optgroup label="История посещений">
-                {entries.reverse().map(({ i, node }) => (
-                  <option key={i} value={i}>
-                    {trail.index === i ? "✓ " : ""}
-                    {node?.data.label}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-          </select>
+          <ProductPicker
+            title={
+              products.get(trail.ids[trail.index])?.data.label ||
+              "Перейти к продукту"
+            }
+            items={entries
+              .slice()
+              .reverse()
+              .flatMap(({ i, node }) =>
+                node
+                  ? [
+                      {
+                        key: String(i),
+                        label: node.data.label,
+                        current: i === trail.index,
+                      },
+                    ]
+                  : [],
+              )}
+            pins={pins}
+            choose={(key) =>
+              key.startsWith("pin:") ? navigate(key.slice(4)) : go(Number(key))
+            }
+          />
         </nav>
       )}
       {hover &&
@@ -233,5 +232,116 @@ export function ProductNavigation({
           document.body,
         )}
     </>
+  );
+}
+
+type Item = { key: string; label: string; current?: boolean };
+function ProductPicker({
+  title,
+  items,
+  pins,
+  choose,
+}: {
+  title: string;
+  items: Item[];
+  pins: CustomNode[];
+  choose: (key: string) => void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(30);
+  const close = useCallback(() => {
+    setOpen(false);
+    setQuery("");
+    setLimit(30);
+  }, []);
+  useDismiss(root, close, open);
+  const matches = ({ label }: Item) =>
+    label.toLowerCase().includes(query.trim().toLowerCase());
+  const recent = open ? items.filter(matches) : [];
+  const saved: Item[] = open
+    ? pins
+        .map((n) => ({ key: "pin:" + n.id, label: n.data.label }))
+        .filter(matches)
+    : [];
+  const row = (item: Item) => (
+    <button
+      type="button"
+      key={item.key}
+      aria-current={item.current}
+      onClick={() => {
+        close();
+        trigger.current?.focus();
+        choose(item.key);
+      }}
+    >
+      {item.current ? "✓ " : ""}
+      {item.label}
+    </button>
+  );
+  return (
+    <div
+      ref={root}
+      className={styles.picker}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) close();
+      }}
+    >
+      <button
+        type="button"
+        ref={trigger}
+        className={styles.trigger}
+        aria-label="История посещений и закладки"
+        aria-expanded={open}
+        onClick={() => (open ? close() : setOpen(true))}
+      >
+        {title}
+      </button>
+      {open && (
+        <div
+          className={styles.menu}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              close();
+              trigger.current?.focus();
+            }
+          }}
+        >
+          <input
+            autoFocus
+            aria-label="Поиск по истории и закладкам"
+            placeholder="Найти продукт…"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setLimit(30);
+            }}
+          />
+          <div className={styles.results} key={query}>
+            {!!recent.length && (
+              <>
+                <strong>История · {recent.length}</strong>
+                {recent.map(row)}
+              </>
+            )}
+            {!!saved.length && (
+              <>
+                <strong>Закладки · {saved.length}</strong>
+                {saved.slice(0, limit).map(row)}
+                {saved.length > limit && (
+                  <button type="button" onClick={() => setLimit(limit + 30)}>
+                    Ещё закладки
+                  </button>
+                )}
+              </>
+            )}
+            {!recent.length && !saved.length && <p>Ничего не найдено</p>}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

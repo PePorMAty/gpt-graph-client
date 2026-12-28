@@ -1,3 +1,4 @@
+import { useGraphFilters } from "./components/graph-toolbar/GraphFilters";
 import { RemoteCursors } from "./components/remote-cursors/RemoteCursors";
 import type { ComponentProps } from "react";
 // components/Flow.tsx
@@ -4068,6 +4069,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     saveNew: saveGraphAsNew,
     updateOpened: updateOpenedGraph,
   } = useSaveGraph();
+  const filters = useGraphFilters(flowNodes, openedGraphId, loadSeq, active && !balanceOn && codesPick === null);
   const [showSaveGraphModal, setShowSaveGraphModal] = useState(false);
   const [savingGraph, setSavingGraph] = useState(false);
   const [saveFlash, setSaveFlash] = useState(false);
@@ -4193,6 +4195,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         }
       >
         <GraphToolbar
+          filters={filters.control}
           graphName={graphDisplayName}
           productsOnly={productsOnly}
           onToggleProductsOnly={() => setProductsOnly((v) => !v)}
@@ -4264,7 +4267,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       <ReactFlow
         ref={flowWrapRef}
         className={[chainSet ? "chain-hover" : "", codesPick !== null ? "codes-pick" : ""].filter(Boolean).join(" ") || undefined}
-        nodes={flowNodes}
+        nodes={filters.filtered}
         edges={flowEdges}
         onMoveStart={onMoveStart}
         onMoveEnd={onMoveEnd}

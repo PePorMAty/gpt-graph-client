@@ -1,0 +1,87 @@
+.panel {
+  margin: auto;
+  padding: 22px;
+  border: 1px solid #dce5f4;
+  border-radius: 20px;
+  background: white;
+  color: #162440;
+  width: min(510px, 92vw);
+  max-height: 86dvh;
+  overflow: auto;
+  box-sizing: border-box;
+  font-size: 14px;
+  line-height: 1.45;
+  pointer-events: auto;
+}
+.panel::backdrop {
+  background: #15284455;
+  backdrop-filter: blur(3px);
+}
+.panel[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.panel > * {
+  flex-shrink: 0;
+}
+.panel header,
+.row,
+.panel footer,
+.panel label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.panel header,
+.panel footer {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.panel h2 {
+  margin: 0;
+  font-size: 21px;
+}
+.panel input:not([type="checkbox"]),
+.panel select,
+.panel button {
+  padding: 9px 11px;
+  border: 1px solid #d3def0;
+  background: white;
+  border-radius: 9px;
+  color: inherit;
+  font: inherit;
+  min-width: 0;
+}
+.panel button {
+  color: #215cf5;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.panel button:hover {
+  background: #eff5ff;
+}
+.panel button:disabled {
+  opacity: 0.5;
+}
+.row > :first-child {
+  flex: 1;
+  text-align: left;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+}
+.panel small {
+  color: #536583;
+}
+.panel footer {
+  border-top: 1px solid #dce5f4;
+  padding-top: 14px;
+}
+.panel .apply,
+.panel .apply:hover {
+  background: #215cf5;
+  color: white;
+}

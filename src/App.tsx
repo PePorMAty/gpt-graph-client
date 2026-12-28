@@ -24,7 +24,7 @@ import { loadGraphFromFile } from "./store/slices/gptSlice";
 import { clearLibrary, clearOpenedGraph, setOpenedAccess, setOpenedLiveSync } from "./store/slices/savedGraphSlice";
 import { useCanvasSession } from "./hooks/useCanvasSession";
 import { useLiveGraph } from "./hooks/useLiveGraph";
-import { SharedSteps } from "./components/build-activity/StepReview";
+import { SharedSteps } from "./components/build-activity/SharedSteps";
 import { BuildActivityList } from "./components/build-activity/BuildActivityList";
 
 import styles from "./styles/App.module.css";

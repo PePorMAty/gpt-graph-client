@@ -18,7 +18,7 @@
   max-width: calc(100% - 32px);
 }
 .nav button,
-.nav select {
+.nav .trigger {
   color: inherit;
   background: transparent;
   border: none;
@@ -26,7 +26,7 @@
   height: 32px;
   border-radius: 9px;
 }
-.nav button {
+.nav > button {
   width: 34px;
   font-size: 20px;
   color: #215cf5;
@@ -36,10 +36,14 @@
   cursor: default;
 }
 .nav button:enabled:hover,
-.nav select:hover {
+.nav .trigger:hover {
   background: #eff5ff;
 }
-.nav select {
+.nav .trigger {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  width: auto;
   font: inherit;
   min-width: 0;
   max-width: min(230px, 32vw);
@@ -88,4 +92,56 @@
   margin-top: 10px;
   font-size: 13px;
   color: #526582;
+}
+
+.picker {
+  min-width: 0;
+}
+.trigger::after {
+  content: " ⌃";
+  color: #215cf5;
+}
+.menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  width: min(330px, calc(100vw - 100px));
+  padding: 10px;
+  background: white;
+  border: 1px solid #dce5f4;
+  border-radius: 14px;
+  box-shadow: 0 6px 25px #16356522;
+}
+.menu input {
+  width: 100%;
+  padding: 9px;
+  border: 1px solid #cad7ec;
+  border-radius: 9px;
+  font: inherit;
+  box-sizing: border-box;
+}
+.results {
+  max-height: min(320px, 40vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.results strong {
+  display: block;
+  padding: 12px 8px 4px;
+  color: #526582;
+  font-size: 12px;
+}
+.results button {
+  display: block;
+  text-align: left;
+  width: 100%;
+  height: auto;
+  min-height: 34px;
+  padding: 7px 8px;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+.results button[aria-current="true"] {
+  color: #215cf5;
+  background: #eff5ff;
 }
