@@ -4069,7 +4069,26 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
     saveNew: saveGraphAsNew,
     updateOpened: updateOpenedGraph,
   } = useSaveGraph();
-  const filters = useGraphFilters(flowNodes, openedGraphId, loadSeq, active && !balanceOn && codesPick === null);
+  const filters = useGraphFilters(flowNodes, openedGraphId, loadSeq, active && !balanceOn && codesPick === null, [
+    { label: "Только продукты", value: productsOnly, change: setProductsOnly, hidden: focusOn,
+      hint: "Скрыть преобразования и соединить продукты напрямую" },
+    { label: "Промышленные данные", value: industryData, change: setIndustryData,
+      hint: "Показать число производителей по данным ГИСП" },
+    { label: "Альтернативы", value: showAlternatives, change: setShowAlternatives, hidden: focusOn,
+      hint: "Показать альтернативные пути производства" },
+  ]);
+  const visibleBookmarks = useMemo(() => filters.onlyBookmarks
+    ? new Set(filters.filtered.map(n => n.id)) : null, [filters.onlyBookmarks, filters.filtered]);
+  const displayedEdges = useMemo(() => visibleBookmarks
+    ? flowEdges.filter(e => visibleBookmarks.has(e.source) && visibleBookmarks.has(e.target))
+    : flowEdges, [flowEdges, visibleBookmarks]);
+  useEffect(() => {
+    if (!visibleBookmarks) return;
+    const hiddenSelection = data.nodes.filter(n => n.selected && !visibleBookmarks.has(n.id));
+    if (hiddenSelection.length) dispatch(onNodesChange(hiddenSelection.map(n => ({
+      type: "select" as const, id: n.id, selected: false,
+    }))));
+  }, [visibleBookmarks, data.nodes, dispatch]);
   const [showSaveGraphModal, setShowSaveGraphModal] = useState(false);
   const [savingGraph, setSavingGraph] = useState(false);
   const [saveFlash, setSaveFlash] = useState(false);
@@ -4197,18 +4216,12 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         <GraphToolbar
           filters={filters.control}
           graphName={graphDisplayName}
-          productsOnly={productsOnly}
-          onToggleProductsOnly={() => setProductsOnly((v) => !v)}
           focusOn={focusOn}
           onToggleFocus={() => (focusOn ? exitFocusMode() : enterFocusMode())}
           focusScope={focusScope}
           onFocusScopeChange={setFocusScope}
           focusDepth={focusDepth}
           onFocusDepthChange={setFocusDepth}
-          industryData={industryData}
-          onToggleIndustryData={() => setIndustryData((v) => !v)}
-          alternatives={showAlternatives}
-          onToggleAlternatives={() => setShowAlternatives((v) => !v)}
           readOnly={sharedView}
         />
       </div>
@@ -4268,7 +4281,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
         ref={flowWrapRef}
         className={[chainSet ? "chain-hover" : "", codesPick !== null ? "codes-pick" : ""].filter(Boolean).join(" ") || undefined}
         nodes={filters.filtered}
-        edges={flowEdges}
+        edges={displayedEdges}
         onMoveStart={onMoveStart}
         onMoveEnd={onMoveEnd}
         onNodesChange={handleNodesChange}
@@ -4328,7 +4341,7 @@ export const Flow = ({ sharedView = false, pilotGraph = false, pilotReadOnly = f
       {/* Мини-карта — своя, а не штатная: она следит за камерой и показывает
           окрестность кадра, иначе на больших графах узлы неразличимы.
           Живёт вне <ReactFlow>, чтобы её клики не доходили до полотна. */}
-      {data.nodes.length > 0 && <CanvasMinimap nodes={baseFlowNodes} />}
+      {data.nodes.length > 0 && <CanvasMinimap nodes={filters.onlyBookmarks ? filters.filtered : baseFlowNodes} />}
       {chatOpen && chatAvailable && (
         <ChatPanel onClose={closeChat} selectedNodeId={selectedNodeId} readOnly={readOnly || (pilotGraph && !submitLiveEdit)} submitLiveEdit={submitLiveEdit} />
       )}

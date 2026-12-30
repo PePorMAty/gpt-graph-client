@@ -4,13 +4,14 @@ import { usePilotSession } from "../../store/api/pilot-auth";
 import { FilterIcon } from "../icons";
 import bar from "./GraphToolbar.module.css";
 import { empty, select } from "./graphFilterModel";
-import { Panel } from "./GraphFilterPanel";
+import { Panel, type DisplayOption } from "./GraphFilterPanel";
 
 export function useGraphFilters(
   nodes: CustomNode[],
   graph: string | null | undefined,
   seq: number,
   enabled: boolean,
+  display: DisplayOption[],
 ) {
   const { user } = usePilotSession();
   const storage =
@@ -19,16 +20,19 @@ export function useGraphFilters(
   const [state, set] = useState({ scope, query: empty });
   const query = state.scope === scope && enabled ? state.query : empty;
   const matches = useMemo(() => select(nodes, query), [nodes, query]);
+  const onlyBookmarks = query.flags.includes("bookmarked");
   const filtered = useMemo(() => {
     if (matches === nodes) return nodes;
+    if (onlyBookmarks) return matches;
     const ids = new Set(matches.map((n) => n.id));
     return nodes.map((n) =>
       ids.has(n.id) ? n : { ...n, style: { ...n.style, opacity: 0.16 } },
     );
-  }, [nodes, matches]);
+  }, [nodes, matches, onlyBookmarks]);
   const [opened, open] = useState<string | null>(null);
   return {
     filtered,
+    onlyBookmarks,
     control: enabled && (
       <>
         <button
@@ -38,7 +42,7 @@ export function useGraphFilters(
           aria-label="Фильтры графа"
         >
           <FilterIcon size={16} />
-          Фильтры{matches !== nodes && " · " + matches.length}
+          {onlyBookmarks ? "Закладки" : "Фильтры"}{matches !== nodes && " · " + matches.length}
         </button>
         {matches !== nodes && (
           <button
@@ -52,6 +56,7 @@ export function useGraphFilters(
         )}
         {opened === scope && (
           <Panel
+            display={display}
             nodes={nodes}
             storage={storage}
             initial={query}

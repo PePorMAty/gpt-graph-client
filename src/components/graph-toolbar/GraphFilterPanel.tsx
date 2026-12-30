@@ -10,13 +10,23 @@ import {
   type Saved,
 } from "./graphFilterModel";
 import s from "./GraphFilters.module.css";
+export type DisplayOption = {
+  label: string;
+  hint: string;
+  value: boolean;
+  change: (value: boolean) => void;
+  hidden?: boolean;
+};
+
 export function Panel({
+  display,
   nodes,
   storage,
   initial,
   close,
   apply,
 }: {
+  display: DisplayOption[];
   nodes: CustomNode[];
   storage: string;
   initial: Query;
@@ -32,6 +42,8 @@ export function Panel({
   const [name, rename] = useState("");
   const [error, warn] = useState("");
   const found = useMemo(() => select(nodes, q), [nodes, q]);
+  const onlyBookmarks = q.flags.includes("bookmarked");
+  const bookmarkCount = onlyBookmarks ? nodes.filter(n => n.data.bookmarked).length : 0;
   function write(next: Saved[]) {
     try {
       localStorage.setItem(storage, JSON.stringify(next));
@@ -67,6 +79,19 @@ export function Panel({
           ×
         </button>
       </header>
+      <section className={s.display} aria-label="Отображение графа">
+        <strong>Отображение графа</strong>
+        {display.filter(option => !option.hidden).map(option => (
+          <button type="button" key={option.label} role="switch" aria-checked={option.value}
+            title={option.hint} onClick={() => option.change(!option.value)}>
+            {option.label}
+            <span className={option.value ? s.switchOn : s.switch} aria-hidden="true">
+              <span className={s.switchKnob} />
+            </span>
+          </button>
+        ))}
+      </section>
+      <strong>Поиск и выделение узлов</strong>
       <input
         type="search"
         autoFocus
@@ -148,13 +173,27 @@ export function Panel({
           аккаунтом.
         </small>
       )}
+      {onlyBookmarks && found.length === 0 && (
+        <div role="alert">
+          {bookmarkCount ? (
+            <>
+              <p>Закладки есть, но ни одна не подходит под выбранный тип узла и остальные условия.</p>
+              <button type="button" onClick={() => set({...empty, flags: ["bookmarked"]})}>
+                Показать все закладки ({bookmarkCount})
+              </button>
+            </>
+          ) : (
+            <p>В текущем виде графа нет закладок. Проверьте режим отображения или добавьте узел в закладки через правую кнопку мыши.</p>
+          )}
+        </div>
+      )}
       <footer>
         <strong role="status">
           Найдено {found.length} из {nodes.length}
         </strong>
         <button onClick={() => apply(empty)}>Сбросить</button>
-        <button className={s.apply} onClick={() => apply(q)}>
-          Выделить на графе
+        <button className={s.apply} disabled={onlyBookmarks && !found.length} onClick={() => apply(q)}>
+          {onlyBookmarks ? "Только закладки на графе" : "Выделить на графе"}
         </button>
       </footer>
     </dialog>

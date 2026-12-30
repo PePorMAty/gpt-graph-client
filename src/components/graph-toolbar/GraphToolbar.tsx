@@ -3,11 +3,8 @@ import { useCallback, useId, useRef, useState } from "react";
 import type { FocusScope } from "../../utils/focusSubgraph";
 import { useDismiss } from "../../hooks/useDismiss";
 import {
-  BranchIcon,
   ChevronDownIcon,
-  FilterIcon,
   FocusIcon,
-  IndustryDataIcon,
 } from "../icons";
 import { GraphNameMenu } from "./GraphNameMenu";
 import styles from "./GraphToolbar.module.css";
@@ -25,21 +22,12 @@ export interface GraphToolbarProps {
   filters?: React.ReactNode;
   graphName: string;
 
-  productsOnly: boolean;
-  onToggleProductsOnly: () => void;
-
   focusOn: boolean;
   onToggleFocus: () => void;
   focusScope: FocusScope;
   onFocusScopeChange: (scope: FocusScope) => void;
   focusDepth: number;
   onFocusDepthChange: (depth: number) => void;
-
-  industryData: boolean;
-  onToggleIndustryData: () => void;
-
-  alternatives: boolean;
-  onToggleAlternatives: () => void;
 
   /**
    * Просмотр по ссылке: только переключатели «Только продукты»,
@@ -58,18 +46,12 @@ export interface GraphToolbarProps {
 export const GraphToolbar = ({
   filters,
   graphName,
-  productsOnly,
-  onToggleProductsOnly,
   focusOn,
   onToggleFocus,
   focusScope,
   onFocusScopeChange,
   focusDepth,
   onFocusDepthChange,
-  industryData,
-  onToggleIndustryData,
-  alternatives,
-  onToggleAlternatives,
   readOnly = false,
 }: GraphToolbarProps) => {
   const [expanded, setExpanded] = useState(true);
@@ -100,21 +82,6 @@ export const GraphToolbar = ({
           <>
             {!readOnly && <GraphNameMenu name={graphName} />}
             {filters}
-
-            {/* В фокус-режиме окрестность строит своя проекция — «только продукты»
-                там неприменимо, поэтому кнопку убираем совсем. */}
-            {!focusOn && (
-              <button
-                type="button"
-                className={`${styles.chip} ${productsOnly ? styles.chipActive : ""}`}
-                onClick={onToggleProductsOnly}
-                aria-pressed={productsOnly}
-                title="Скрыть преобразования и соединить продукты напрямую"
-              >
-                <FilterIcon size={16} className={styles.chipIcon} />
-                Только продукты
-              </button>
-            )}
 
             {/* Фокус-режим: сама кнопка включает режим, стрелка открывает
                 настройки охвата — раньше они жили в плашке поверх полотна. */}
@@ -184,43 +151,6 @@ export const GraphToolbar = ({
                   </div>
                 )}
               </div>
-            )}
-
-            <button
-              type="button"
-              className={`${styles.chip} ${industryData ? styles.chipActive : ""}`}
-              onClick={onToggleIndustryData}
-              aria-pressed={industryData}
-              title="Показать на продуктах данные ГИСП: число найденных производителей"
-            >
-              <IndustryDataIcon size={16} className={styles.chipIcon} />
-              Промышленные данные
-              <span
-                className={`${styles.switch} ${industryData ? styles.switchOn : ""}`}
-                aria-hidden
-              >
-                <span className={styles.switchKnob} />
-              </span>
-            </button>
-
-            {/* В фокус-режиме альтернатив нет: окрестность — сама цепочка. */}
-            {!focusOn && (
-              <button
-                type="button"
-                className={`${styles.chip} ${alternatives ? styles.chipActive : ""}`}
-                onClick={onToggleAlternatives}
-                aria-pressed={alternatives}
-                title="Показать альтернативные пути получения продуктов"
-              >
-                <BranchIcon size={16} className={styles.chipIcon} />
-                Альтернативы
-                <span
-                  className={`${styles.switch} ${alternatives ? styles.switchOn : ""}`}
-                  aria-hidden
-                >
-                  <span className={styles.switchKnob} />
-                </span>
-              </button>
             )}
           </>
         )}
