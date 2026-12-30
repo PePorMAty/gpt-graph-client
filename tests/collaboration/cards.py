@@ -24,7 +24,8 @@ with sync_playwright() as pw:
     expect(owner.get_by_label("Участники графа (2)")).to_be_visible()
     for page in [owner, editor]:
         node = page.get_by_test_id("rf__node-" + node_id)
-        expect(node).to_contain_text("1/4")
+        expect(node).to_contain_text("Продукт А")
+        expect(node).not_to_contain_text("1/4")
         node.click()
     owner.get_by_role("button", name="Редактировать", exact=True).first.click(
         timeout=5000

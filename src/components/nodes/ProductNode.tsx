@@ -232,13 +232,6 @@ export const ProductNode: React.FC<ProductNodeProps> = ({ data }) => {
 
   const box = nodeBoxStyle(data.focusCompact === true);
   // Режим баланса: на узле только баланс — прочие значки не рисуем.
-  const missing = [
-    !description && "описание",
-    !(baseCount || upCount || downCount || data.sources?.length || data.sourcesUp?.length || data.sourcesDown?.length) && "источники",
-    !data.codeOverrides?.okpd2?.code && !data.modelCodes?.okpd2?.code && "ОКПД2",
-    !data.codeOverrides?.tnved?.code && !data.modelCodes?.tnved?.code && "ТН ВЭД",
-  ].filter(Boolean);
-  const completeness = `Карточка заполнена на ${4 - missing.length} из 4 (описание, источники, ОКПД2, ТН ВЭД). ` + (missing.length ? "Не заполнено в карточке — " + missing.join(", ") : "Описание, источники и оба кода заполнены");
   const quiet = data.balanceQuiet === true;
   const showBadges = !quiet && (upCount > 0 || downCount > 0 || gispCount > 0 || baseCount > 0);
 
@@ -333,10 +326,6 @@ export const ProductNode: React.FC<ProductNodeProps> = ({ data }) => {
         <BalancePill text={data.balanceBottom.text} tone={data.balanceBottom.tone} position="bottom" />
       )}
 
-      {!quiet && data.chainVariant !== "alt" && <span title={completeness} aria-label={completeness}
-        style={{position:"absolute",left:5,bottom:3,fontSize:10,lineHeight:1,color:missing.length ? "#935100" : "#057456",background:"white",borderRadius:4,padding:"1px 3px"}}>
-        {4 - missing.length}/4
-      </span>}
       <div style={{ fontSize: box.fontSize, lineHeight: box.lineHeight }}>
         {data.label}
       </div>
